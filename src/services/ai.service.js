@@ -1,7 +1,14 @@
+import { ChatGroq } from '@langchain/groq';
+import { RunnableLambda } from '@langchain/core/runnables';
 import { ChatPromptTemplate } from '@langchain/core/prompts';
 import logger from './logger.js';
 import { validateAnalysis } from './analysis-validation.js';
 export { validateAnalysis } from './analysis-validation.js';
+
+export function createGroqRunnable(apiKey,modelName){
+ const client=new ChatGroq({apiKey,model:modelName,temperature:0.3,maxRetries:0,timeout:15000,maxTokens:1200});
+ return RunnableLambda.from(prompt=>client.invoke(prompt,{response_format:{type:'json_object'},...(modelName.startsWith('openai/gpt-oss-')?{reasoning_effort:'low'}:{})}));
+}
 
 export async function analyzeWithAI(model,memberInfo,researchData){
   const prompt=ChatPromptTemplate.fromMessages([
