@@ -44,9 +44,9 @@ main{max-width:1400px;margin:0 auto;padding:30px 28px 22px}.hero{display:flex;al
  }
  refreshButton.addEventListener('click',refresh);setInterval(refresh,30000);
  checkButton.addEventListener('click',async()=>{
-  if(!window.confirm('Run the live provider check and send one labeled test message to the private Slack operations channel?'))return;
+  if(!window.confirm('Run the live provider check and send one labeled test message to the verified owner or private Slack operations channel?'))return;
   checkButton.disabled=true;checkResults.textContent='Running live integration checks…';
-  try{const res=await fetch('/ops/self-test',{method:'POST',headers:{'X-Agent-Check':'run'},credentials:'same-origin',signal:AbortSignal.timeout(60000)});if(!res.ok)throw Error('Check unavailable');const result=await res.json();const names={database:'Database',slack:'Slack message',groq:'Groq',sheets:'Sheets read',email:'Email delivery request'};checkResults.textContent=Object.entries(names).map(([k,name])=>name+': '+String(result.checks?.[k]??'unknown').replaceAll('_',' ')).join(' · ');}
+  try{const res=await fetch('/ops/self-test',{method:'POST',headers:{'X-Agent-Check':'run'},credentials:'same-origin',signal:AbortSignal.timeout(60000)});if(!res.ok)throw Error('Check unavailable');const result=await res.json();const names={database:'Database',slack:'Slack message',privateChannel:'Private operations channel',groq:'Groq',sheets:'Sheets read',email:'Email delivery request'};checkResults.textContent=Object.entries(names).map(([k,name])=>name+': '+String(result.checks?.[k]??'unknown').replaceAll('_',' ')).join(' · ');}
   catch{checkResults.textContent='Check not confirmed. Wait at least five minutes before retrying; inspect Slack first.';}
   finally{checkButton.disabled=false;}
  });

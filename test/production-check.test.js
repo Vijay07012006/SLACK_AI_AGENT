@@ -15,17 +15,22 @@ const buildAgent=()=>{
 };
 test('provider check uses fixed synthetic input, DB read, Sheet metadata, one private Slack message',async()=>{
  const {a,calls}=buildAgent();const result=await checkProduction(a,{GOOGLE_SHEET_ID:'DUMMY',SLACK_PRIVATE_CHANNEL_ID:'CDUMMY'});
- assert.deepEqual(result,{database:'passed',slack:'passed',groq:'passed',sheets:'passed',email:'not_configured'});assert.deepEqual(calls,['db','ai','sheets','slack']);
+ assert.deepEqual(result,{database:'passed',slack:'passed',groq:'passed',sheets:'passed',email:'not_configured',privateChannel:'verified'});assert.deepEqual(calls,['db','ai','sheets','slack']);
  a.webClient.conversations.info=async()=>({ok:true,channel:{is_private:false,is_member:true}});assert.equal((await checkProduction(a,{})).slack,'failed');assert.equal(calls.filter(x=>x==='slack').length,1);
 });
 test('production check endpoint needs auth and explicit request header; rate cap prevents repeats',async()=>{
- const {a,calls}=buildAgent();const token='x'.repeat(32),old=process.env.DASHBOARD_TOKEN;process.env.DASHBOARD_TOKEN=token;a.setupExpress();const server=a.app.listen(0,'127.0.0.1');
+ const {a,calls}=buildAgent();const token='x'.repeat(32),old=process.env.DASHBOARD_TOKEN,oldChannel=process.env.SLACK_PRIVATE_CHANNEL_ID;process.env.DASHBOARD_TOKEN=token;process.env.SLACK_PRIVATE_CHANNEL_ID='CDUMMY';a.setupExpress();const server=a.app.listen(0,'127.0.0.1');
  try{await new Promise(r=>server.once('listening',r));const url='http://127.0.0.1:'+server.address().port+'/ops/self-test';const auth={authorization:'Bearer '+token};
  assert.equal((await fetch(url,{method:'POST'})).status,401);assert.equal((await fetch(url,{method:'POST',headers:auth})).status,403);assert.equal(calls.length,0);
  const headers={...auth,'X-Agent-Check':'run'};const res=await fetch(url,{method:'POST',headers});assert.equal(res.status,200);assert.equal((await res.json()).checks.slack,'passed');assert.equal((await fetch(url,{method:'POST',headers})).status,429);assert.equal(calls.filter(x=>x==='slack').length,1);
- }finally{await new Promise(r=>server.close(r));if(old===undefined)delete process.env.DASHBOARD_TOKEN;else process.env.DASHBOARD_TOKEN=old;}
+ }finally{await new Promise(r=>server.close(r));if(old===undefined)delete process.env.DASHBOARD_TOKEN;else process.env.DASHBOARD_TOKEN=old;if(oldChannel===undefined)delete process.env.SLACK_PRIVATE_CHANNEL_ID;else process.env.SLACK_PRIVATE_CHANNEL_ID=oldChannel;}
 });
 test('read-only production rollout blocks member analysis and has live controls without demo',async()=>{
  const {a,calls}=buildAgent();assert.equal(await a.analyzeAndPostMember({id:'UTEST1',name:'Test'}),null);assert.deepEqual(calls,[]);
  const html=renderDashboard({readOnly:true,recent:[]});assert.match(html,/Read-only production rollout/);assert.match(html,/data-live="true"/);assert.match(html,/Refresh now/);assert.match(html,/Run integration check/);assert(!html.includes('scenario-lab'));
+});
+
+test('production check sends only to specifically configured allowlisted owner DM when ops channel is public',async()=>{
+ const {a,calls}=buildAgent();a.webClient.conversations.info=async()=>({ok:true,channel:{is_private:false,is_member:true}});a.webClient.conversations.open=async({users})=>{assert.equal(users,'UOWNER');return {ok:true,channel:{id:'DOWNER'}};};a.webClient.chat.postMessage=async({channel})=>{assert.equal(channel,'DOWNER');calls.push('ownerDM');return {ok:true};};
+ const env={SLACK_OPERATOR_IDS:'UOWNER',PRODUCTION_CHECK_USER_ID:'UOWNER'};const checked=await checkProduction(a,env);assert.equal(checked.slack,'passed');assert.equal(checked.privateChannel,'not_verified');assert.equal(calls.filter(x=>x==='ownerDM').length,1);const denied=await checkProduction(a,{...env,SLACK_OPERATOR_IDS:'UOTHER'});assert.equal(denied.slack,'failed');assert.equal(calls.filter(x=>x==='ownerDM').length,1);
 });

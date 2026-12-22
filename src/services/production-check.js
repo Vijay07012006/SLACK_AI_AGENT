@@ -1,17 +1,27 @@
 // Fixed, operator-triggered production contract checks. No member records or CRM writes.
+import {validMemberId,parseIds} from './safety.service.js';
 export async function checkProduction(agent, env=process.env) {
-  const checks={database:'failed',slack:'failed',groq:'failed',sheets:'not_configured',email:'not_configured'};
+  const checks={database:'failed',slack:'failed',groq:'failed',sheets:'not_configured',email:'not_configured',privateChannel:'not_verified'};
   try { await agent.pool.query({text:'SELECT 1',query_timeout:3000}); checks.database='passed'; } catch {}
   try { await agent.dependencies.analyzeWithAI(agent.groq,{title:'Synthetic QA engineer'},[]);checks.groq='passed'; } catch {}
   if(agent.sheetsAuth&&env.GOOGLE_SHEET_ID){
     checks.sheets='failed';
     try { await agent.verifySheet(); checks.sheets='passed'; } catch {}
   }
-  // Only the service's startup-verified private Slack channel is eligible.
+  // Verify the operations channel independently. A test DM may only target the owner
+  // explicitly configured by an authorized operator, not a profile or arbitrary request value.
   try {
     const channel=await agent.webClient.conversations.info({channel:env.SLACK_PRIVATE_CHANNEL_ID});
-    if(channel?.ok===true&&channel.channel?.is_private===true&&channel.channel?.is_member===true&&channel.channel?.is_ext_shared!==true){
-      const result=await agent.webClient.chat.postMessage({channel:env.SLACK_PRIVATE_CHANNEL_ID,text:`[PRODUCTION CHECK] Slack AI Agent | Database: ${checks.database}; AI: ${checks.groq}; Sheets read: ${checks.sheets}. No member or CRM record was created.`,unfurl_links:false,unfurl_media:false});
+    if(channel?.ok===true&&channel.channel?.is_private===true&&channel.channel?.is_member===true&&channel.channel?.is_ext_shared!==true)checks.privateChannel='verified';
+  } catch {}
+  try {
+    let destination;
+    if(validMemberId(env.PRODUCTION_CHECK_USER_ID)&&parseIds(env.SLACK_OPERATOR_IDS).has(env.PRODUCTION_CHECK_USER_ID)){
+      const dm=await agent.webClient.conversations.open({users:env.PRODUCTION_CHECK_USER_ID});
+      if(dm?.ok===true&&typeof dm.channel?.id==='string'&&/^D[A-Z0-9]+$/.test(dm.channel.id))destination=dm.channel.id;
+    } else if(checks.privateChannel==='verified')destination=env.SLACK_PRIVATE_CHANNEL_ID;
+    if(destination){
+      const result=await agent.webClient.chat.postMessage({channel:destination,text:`[PRODUCTION CHECK] Slack AI Agent | Database: ${checks.database}; AI: ${checks.groq}; Sheets read: ${checks.sheets}. No member or CRM record was created.`,unfurl_links:false,unfurl_media:false});
       checks.slack=result?.ok===true?'passed':'uncertain';
     }
   } catch {checks.slack='uncertain';}
