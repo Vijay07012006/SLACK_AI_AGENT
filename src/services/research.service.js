@@ -1,110 +1,61 @@
-import axios from 'axios';
-import * as cheerio from 'cheerio';
+import https from 'node:https';
 import NodeCache from 'node-cache';
 import logger from './logger.js';
+import { allowedCompanyDomain, safeLookup } from './research-safety.js';
 
-// Cache for 1 hour
-const companyCache = new NodeCache({ stdTTL: 3600, checkperiod: 600 });
+const companyCache = new NodeCache({ stdTTL: 3600, checkperiod: 600, maxKeys: 100 });
+const agent = new https.Agent({ lookup: safeLookup, family: 4, rejectUnauthorized: true });
+const BYTE_LIMIT = 256 * 1024;
 
 export function isPersonalEmail(email) {
-  const personalDomains = [
-    "gmail.com",
-    "yahoo.com",
-    "hotmail.com",
-    "outlook.com",
-    "icloud.com",
-  ];
-  const domain = email.split("@")[1]?.toLowerCase();
-  return personalDomains.includes(domain);
+  const domain = typeof email === 'string' ? email.split('@')[1]?.toLowerCase() : '';
+  return ['gmail.com','yahoo.com','hotmail.com','outlook.com','icloud.com'].includes(domain);
 }
 
-export async function getCompanyInfo(domain) {
-  if (companyCache.has(domain)) {
-    logger.info(`Returning cached company info for domain: ${domain}`);
-    return companyCache.get(domain);
-  }
-
-  const urls = [
-    `https://www.${domain}`,
-    `https://${domain}`,
-    `http://www.${domain}`,
-    `http://${domain}`,
-  ];
-  for (const url of urls) {
-    try {
-      logger.info(`Scraping company website: ${url}`);
-      const response = await axios.get(url, {
-        timeout: 5000,
-        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" },
-      });
-      const html = response.data;
-      const $ = cheerio.load(html);
-      
-      const title = $('title').text().trim() || `Company at ${domain}`;
-      const description = $('meta[name="description"]').attr('content')?.trim() || '';
-      
-      // Get first h1 text or first p text
-      let snippet = $('h1').first().text().trim();
-      if (!snippet) {
-        snippet = $('p').first().text().trim();
+function fetchPage(url) {
+  return new Promise((resolve,reject)=>{
+    const request = https.get(url,{agent,headers:{'User-Agent':'SlackAgentResearch/1.0',Accept:'text/html','Accept-Encoding':'identity'}},response=>{
+      if(response.statusCode!==200 || !String(response.headers['content-type']??'').toLowerCase().includes('text/html') ||
+        (response.headers['content-encoding'] && response.headers['content-encoding']!=='identity')) {
+        response.destroy();reject(new Error('Research response not accepted'));return;
       }
-      // Truncate snippet if too long
-      if (snippet && snippet.length > 200) {
-        snippet = snippet.substring(0, 200) + '...';
-      }
-
-      const result = {
-        url,
-        title,
-        description,
-        snippet: snippet || '',
-      };
-      
-      companyCache.set(domain, result);
-      return result;
-    } catch (error) {
-      logger.debug(`Could not fetch company info from ${url}: ${error.message}`);
-    }
-  }
-  return null;
+      let bytes=0;const chunks=[];
+      response.on('data',chunk=>{bytes+=chunk.length;if(bytes>BYTE_LIMIT){request.destroy(new Error('Research response exceeds limit'));return;}chunks.push(chunk);});
+      response.on('end',()=>resolve(Buffer.concat(chunks).toString('utf8')));
+      response.on('error',reject);response.on('aborted',()=>reject(new Error('Research response interrupted')));
+    });
+    const timer=setTimeout(()=>request.destroy(new Error('Research request timed out')),5000);
+    request.on('error',reject);request.on('close',()=>clearTimeout(timer));
+  });
 }
 
-export async function getGithubInfo(name) {
+// Conservative extraction of bounded plain text, without executing or parsing active page content.
+export function summarizeHomepage(html,domain) {
+  const text=String(html).slice(0,BYTE_LIMIT);
+  const normalize = value => String(value??'').replace(/\s+/g,' ').trim();
+  const title=normalize(text.match(/<title\b[^>]{0,300}>([^<]{0,300})<\/title\s*>/i)?.[1]);
+  const heading=normalize(text.match(/<h1\b[^>]{0,300}>([^<]{0,200})<\/h1\s*>/i)?.[1]);
+  return {url:`https://${domain}`,title:title||'Company website',description:'',snippet:heading};
+}
+
+export async function getCompanyInfo(input) {
+  const domain = allowedCompanyDomain(input);
+  if (!domain) return null;
+  if (companyCache.has(domain)) return companyCache.get(domain);
   try {
-    const response = await axios.get(
-      `https://api.github.com/search/users?q=${encodeURIComponent(name)}`,
-      { timeout: 5000 }
-    );
-    if (response.data.items && response.data.items.length > 0) {
-      const user = response.data.items[0];
-      return {
-        url: user.html_url,
-        title: `GitHub: ${user.login}`,
-        content: `${user.public_repos} public repos, ${user.followers} followers`,
-        type: "github",
-      };
-    }
-  } catch (error) {
-    logger.debug(`GitHub search error: ${error.message}`);
+    const html=await fetchPage(`https://${domain}`);
+    const result=summarizeHomepage(html,domain);
+    try { companyCache.set(domain,result); } catch { /* bounded cache full */ }
+    return result;
+  } catch {
+    logger.debug('Approved company website unavailable or blocked by research safeguards');
+    return null;
   }
-  return null;
 }
 
 export async function doBasicResearch(memberInfo) {
-  const results = [];
-  try {
-    if (memberInfo.email && !isPersonalEmail(memberInfo.email)) {
-      const domain = memberInfo.email.split("@")[1];
-      const companyInfo = await getCompanyInfo(domain);
-      if (companyInfo) results.push(companyInfo);
-
-      if (memberInfo.name) {
-        const githubInfo = await getGithubInfo(memberInfo.name);
-        if (githubInfo) results.push(githubInfo);
-      }
-    }
-  } catch (error) {
-    logger.error(`Research error for ${memberInfo.name}: ${error.message}`);
-  }
-  return results;
+  const email = typeof memberInfo?.email === 'string' ? memberInfo.email : '';
+  if (email.split('@').length !== 2 || isPersonalEmail(email)) return [];
+  const companyInfo = await getCompanyInfo(email.split('@')[1]);
+  return companyInfo ? [companyInfo] : [];
 }

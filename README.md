@@ -1,209 +1,100 @@
-# 📊 Slack AI Agent & Community CRM
+# Slack AI Agent & Community CRM — Operations Studio
 
-An autonomous, enterprise-ready Slack Bot and Lead Scoring agent designed to monitor community joins, analyze profiles with Groq AI, log analytical metrics to PostgreSQL, sync leads to Google Sheets, and provide a light-theme analytics dashboard with interactive charts.
+A Node.js/Express application using Slack Bolt, PostgreSQL, and Groq via LangChain to help community operators review product relevance and manage a CRM. Scores are suggestions for human review, not verified assessments of a person. No automatic participation or outreach is enabled by default.
 
----
+## 60-second reviewer tour
 
-## 🔗 Live Deployments
+1. Open [the self-contained synthetic dashboard preview](docs/demo.html) locally, or run `npm ci && npm run demo` and visit `http://localhost:3000/demo`. No provider credentials or database required.
+2. Read the architecture diagram and inspect the [automated tests](test/).
+3. Run `npm test` for synthetic application, HTTP and dashboard interaction tests. Run `npm run test:postgres` against a dedicated local test database using the [staging checklist](docs/staging-checklist.md).
+4. Review security and operational controls before enabling any live automation.
 
-- **Production API URL**: [https://slack-ai-agent-11gb.onrender.com](https://slack-ai-agent-11gb.onrender.com)
-- **Live Web Dashboard**: [https://slack-ai-agent-11gb.onrender.com/dashboard](https://slack-ai-agent-11gb.onrender.com/dashboard) (Optimized in **Indian Standard Time (IST)** with professional light themes)
+All example names, scores and records in the demo are fictional. A real operations dashboard remains authenticated and its data is read-only.
 
----
+The **Workflow scenario lab** runs eight deterministic, illustrative outcomes in the browser: new member analysis, duplicate replay, invalid scoring, confirmed CRM, duplicate CRM, uncertain provider timeout and blocked retries. Reset clears session-only state. These examples are distinct from the actual integration tests and do not call external providers. Build a public static preview with `npm run build:demo`; only the generated `public-demo/` directory contains public fixture data. Never publish a private database-backed dashboard.
 
-## 🚀 Key Features
-
-- **Autonomous Member Profiling & Scoring**: Instantly monitors when a new member joins the workspace (or on `/analyze` slash commands), fetches profile details, scrapes company website metadata using Cheerio, and calculates a 0-100 fit score via Groq Llama 3.3.
-- **Rule-Based Autonomous Action Engine**: Automatically makes actionable decisions without manual intervention:
-  - **High Fit (≥ 85)**: Triggers direct messaging tool (`sendAutoDM`) sending exclusive trial offers and logs `auto_dm_sent` in PostgreSQL.
-  - **Medium Fit (≥ 60)**: Tags the sales team in private channels (`tagSalesTeam`) for quick manual outreach.
-  - **Low Fit (< 60)**: Silently logs `ignored` status.
-- **Google Sheets CRM Sync**: Syncs lead details (date, name, email, title, fit score, trigger user/agent) automatically on autonomous matches or manual "Add to CRM" Slack action button clicks.
-- **Live Analytics Web Dashboard**: Displays real-time counts, 7-day registration growth trends, score distribution metrics using Chart.js, and recent lead details in a clear striped table.
-- **Daily Digest & Reminder Crons**: 
-  - **Daily Digest (9:00 AM IST)**: Sends a private channel digest of total members joined and average fit scores.
-  - **Follow-up Reminders (9:00 AM IST)**: Sends alerts of members who received DMs 3 days ago for follow-up checks.
-- **Robustness**: Employs P-Queue for task serialization to comply with Slack rate limits, and uses memory/connection-safe PG pool release patterns.
-
----
-
-## 📐 Technical Architecture
-
-```
-                                    +-------------------------------------+
-                                    |            Slack Workspace          |
-                                    +---+-----------------------------+---+
-                                        |                             ^
-                                        | 1. team_join                | 8. sendAutoDM (DM)
-                                        |    or /analyze              |    or tagSalesTeam (alert)
-                                        v                             |
-                             +----------+-----------------------------+----------+
-                             |                    Node App                       |
-                             |  +---------------------------------------------+  |
-                             |  |                 Bolt App                    |  |
-                             |  +---------------------+-----------------------+  |
-                             |                        |                          |
-                             |                        | 2. Scrape website        |
-                             |                        v                          |
-                             |  +---------------------+-----------------------+  |
-                             |  |              Cheerio Scraper                |  |
-                             |  +---------------------+-----------------------+  |
-                             |                        |                          |
-                             |                        | 3. Scraped info          |
-                             |                        v                          |
-                             |  +---------------------+-----------------------+  |
-                             |  |               LangChain AI                  |  |
-                             |  |                 (Groq AI)                   |  |
-                             |  +---------------------+-----------------------+  |
-                             |                        |                          |
-                             |                        | 4. Fit score & insights  |
-                             |                        v                          |
-                             |  +---------------------+-----------------------+  |
-                             |  |              PostgreSQL Database            |  |
-                             |  |                    (Neon)                   |  |
-                             |  +---------------------+-----------------------+  |
-                             |                        |                          |
-                             |                        | 5. Saved analysis ID     |
-                             |                        v                          |
-                             |  +---------------------+-----------------------+  |
-                             |  |         Autonomous Decision Engine          |  |
-                             |  +----------+-----------------------+----------+  |
-                             |             |                       |             |
-                             |             | 6. Append Row         | 9. cron     |
-                             |             v                       v             |
-                             |    +--------+--------+    +---------+--------+    |
-                             |    |  Google Sheets  |    |   Node Cron      |    |
-                             |    |      CRM        |    |  Scheduler       |    |
-                             |    +-----------------+    +---------+--------+    |
-                             |                                     |             |
-                             |                                     | 10. Digest  |
-                             |                                     v             |
-                             |                            +--------+--------+    |
-                             |                            |  Web Dashboard  |    |
-                             |                            |   (/dashboard)  |    |
-                             |                            +-----------------+    |
-                             +---------------------------------------------------+
+```mermaid
+flowchart LR
+  S[Slack Socket Mode] --> G{Event opt-in / operator gate}
+  G -->|authorized| Q[Bounded serial work queue]
+  G -->|denied| X[No action]
+  Q --> D{Recent analysis / DB lock}
+  D -->|duplicate| X
+  D -->|new| R[Optional allowlisted HTTPS research]
+  R --> A[Groq via LangChain]
+  A --> V{JSON schema valid?}
+  V -->|no| M[Manual review; no external action]
+  V -->|yes| P[(PostgreSQL analysis)]
+  P --> H[Private dashboard and Slack operator review]
+  H --> C{Authorized CRM action}
+  C -->|claim acquired| W[Google Sheets RAW write]
+  C -->|already claimed| X
+  P --> E{Optional action / consent}
+  E -->|opted in| K[Provider confirmation]
+  K -->|confirmed| T[Persist success]
+  K -->|uncertain| U[Manual reconciliation]
+  F[Fixed fictional fixture] --> I[Standalone public demo]
 ```
 
----
+## Architecture
+- Slack Socket Mode receives join events and commands; an opt-in event gate and serial queue constrain processing.
+- Manual `/analyze @U...` runs in a verified private, non-external-shared operations channel for allowlisted operators only.
+- Optional company research accepts exact explicitly approved HTTPS domains, does not follow redirects, and rejects nonpublic IPv4 destinations. No identity matching by name.
+- AI output undergoes strict schema validation; input excludes member names and email addresses from the model call. Invalid output fails closed.
+- PostgreSQL saves analyses and provides per-member transaction-scoped advisory locking, duplicate prevention, and action claims.
+- Operations Studio requires a secret token, renders HTML escaped server-side, contains no third-party assets or email addresses, and supports keyboard-accessible search, sort, score/status filters, chart selectors, and review/CRM indicators.
+- Google Sheets CRM is a manual operator action using saved record IDs and RAW cell writes. An uncertain delivery stays pending/uncertain; reconcile manually.
+- Autonomous internal sales alerts and member DMs are opt-in. A DM additionally requires a specific consented Slack user ID and HTTPS trial URL.
+- Digest and follow-up reminders are opt-in at 09:00 Asia/Kolkata. Follow-ups distinguish claimed from confirmed notifications.
 
-## 📂 Project Directory Structure
+## Local installation and offline tests
+Node.js 24 is the tested runtime. Use the committed lockfile.
 
+```bash
+npm ci
+npm test
 ```
-SLACK_AI_AGENT/
-├── src/
-│   └── services/
-│       ├── ai.service.js       # AI Prompts & Langchain Groq pipeline
-│       ├── logger.js           # Winston logger configuration
-│       ├── research.service.js # Cheerio scrapers and basic website lookup
-│       └── slack.service.js    # Message block builder utilities
-├── db.js                       # PostgreSQL client connection pooling & helpers
-├── index.js                    # Core app controllers, routing, Bolt, & cron jobs
-├── package.json                # Dependencies, watch scripts
-├── .env.example                # Sample environment configurations
-└── README.md                   # Project documentation
-```
 
----
+Offline tests use synthetic Slack users, stubbed provider calls, a fake DB and a localhost HTTP server. They do not require real tokens, real member data, or a running database. The default test suite does not execute `testdb.js`. The integration suite refuses non-local/non-test database URLs and requires an empty disposable database.
 
-## 🛠️ Tech Stack
+## Configuration
 
-- **Runtime & Framework**: Node.js (ES Modules), Express
-- **Slack SDK**: `@slack/bolt`, `@slack/web-api`
-- **AI Infrastructure**: Langchain (`@langchain/groq`, `@langchain/core`)
-- **Database**: PostgreSQL (`pg` connection pooling)
-- **APIs & Scrapers**: Google APIs (`googleapis`), Cheerio, Axios
-- **Cron Scheduling**: `node-cron`
-- **Utility / Task Queue**: Winston Logger, `p-queue`
-- **Dashboard UI**: Tailwind CSS via CDN, Chart.js via CDN, Inter Google Font
+Copy `.env.example` to an ignored `.env` only in an isolated local environment. For deployment, set secrets directly in the hosting platform. Never add actual tokens or keys to GitHub, logs or chat.
 
----
+| Variable | Purpose |
+|---|---|
+| SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, SLACK_APP_TOKEN | Your **application's** staging Slack credentials (not a ChatGPT Slack connector) |
+| SLACK_PRIVATE_CHANNEL_ID | Private internal operations channel that the app bot has joined |
+| SLACK_OPERATOR_IDS | Comma-separated verified Slack operator IDs; blank denies commands and CRM actions |
+| GROQ_API_KEY, GROQ_MODEL | Staging AI provider key/model |
+| DATABASE_URI, DB_SSL_ENABLED | PostgreSQL connection; remote DB requires verified TLS; local loopback can explicitly disable TLS |
+| DASHBOARD_TOKEN | Random secret at least 32 characters. Authenticate via Authorization: Bearer or HTTP Basic user admin and token password. Use HTTPS. Unset means dashboard unavailable |
+| MEMBER_ANALYSIS_ENABLED, CHANNEL_NOTIFICATIONS_ENABLED | Enable only after approving workspace/data policy; false by default |
+| RESEARCH_ENABLED, RESEARCH_ALLOWED_DOMAINS | Explicit company website allowlist; off by default |
+| AUTO_ENABLED, AUTO_DM_ENABLED, SLACK_DM_OPT_IN_USER_IDS, AUTO_DM_TRIAL_URL | Optional automatic internal review alerts and separately consented member DMs; false/empty defaults |
+| AUTO_DM_THRESHOLD, SALES_TAG_THRESHOLD | Integers 0–100, sales threshold must not exceed DM threshold |
+| GOOGLE_CREDENTIALS, GOOGLE_SHEET_ID | Optional staging Google Sheets service-account credential and spreadsheet ID |
+| DIGEST_ENABLED, FOLLOW_UP_ENABLED | Optional scheduled internal reports; false by default |
+| DEMO_ENABLED | Opt-in public synthetic-only demo route in agent mode; standalone npm run demo needs no live credentials |
+| COMPANY_NAME, COMPANY_PRODUCT, PORT, NODE_ENV | Application configuration |
 
-## 📋 Environment Variables
+`/health` is HTTP liveness. `/ready` checks startup/drain status and runs a bounded database probe. Authenticated `/status` exposes only aggregate queue counters, not secrets or personal records. Neither proves every external credential is valid. The public development analysis endpoint has been removed.
 
-Set up a `.env` file in the root folder with the following variables:
+## Staging and rollout checklist
+1. Create a dedicated test workspace/channel, isolated PostgreSQL database, optional test spreadsheet and staging Groq key. Do not copy production member data.
+2. Verify Slack app scopes for socket mode, users.info, conversations.info, private channel messaging, and conversations.open if using opt-in DMs. Verify that the Slack bot belongs to the private channel. Run a redacted credential/readiness check; never log a token or connection string.
+3. Back up the intended database, inspect schema and exercise migrations on a disposable DB first. Confirm timestamp timezone convention and pooled connection compatibility.
+4. Keep events, research, auto-actions, digest, follow-ups disabled until testing demonstrates intended behavior. Confirm dashboard authentication and no external assets.
+5. Test fake events, Slack rejection, provider timeouts, repeated deliveries, CRM claim states, ignored review, and backup/rollback. Reconcile uncertain delivery states manually rather than auto-retrying.
+6. Review the branch and explicitly approve deployment only once staging succeeds; do not enable automatic DM without recorded consent.
 
-| Variable | Description | Example |
-| :--- | :--- | :--- |
-| `DATABASE_URI` | PostgreSQL/Neon connection string | `postgresql://user:pass@host:5432/db` |
-| `DB_SSL_ENABLED` | Toggle SSL connection for Postgres | `true` |
-| `SLACK_BOT_TOKEN` | Slack Bot User OAuth Token | `xoxb-...` |
-| `SLACK_APP_TOKEN` | Slack App-Level Token (WebSocket/Socket Mode) | `xapp-...` |
-| `SLACK_SIGNING_SECRET` | Slack Signing Secret for request verification | `abcdefg...` |
-| `SLACK_PRIVATE_CHANNEL_ID` | Channel ID for sales alert notifications and crons | `C1234567890` |
-| `GROQ_API_KEY` | Groq Console developer API Key | `gsk_...` |
-| `GROQ_MODEL` | Langchain Groq LLM model name | `llama-3.3-70b-versatile` |
-| `GOOGLE_CREDENTIALS` | Google Service Account credentials (single JSON string) | `{"type":"service_account",...}` |
-| `GOOGLE_SHEET_ID` | ID of the target CRM Google Sheets spreadsheet | `1AbCdEfGhIjKlMnOpQrStUvWxYz...` |
-| `AUTO_DM_THRESHOLD` | Score above which member is sent a direct message | `85` |
-| `SALES_TAG_THRESHOLD` | Score above which the sales team is tagged | `60` |
-| `AUTO_ENABLED` | Toggle flag for autonomous actions | `true` |
-| `COMPANY_NAME` | Name of the workspace course/product company | `Code with Vijay` |
-| `COMPANY_PRODUCT` | Name of the primary company product | `Premium Coding Course` |
-| `PORT` | Local express webserver port | `3000` |
-| `NODE_ENV` | Environment deployment tag | `production` |
+## Remaining work
+- Real provider staging Slack/Groq/Sheets contract tests (credentials and dedicated workspace/sheet required); actual local PostgreSQL regression is implemented.
+- Data retention and deletion policy, role/timezone migration, per-workspace tenancy if needed, and explicit operator reconciliation UI.
+- Credential status and production host health must be verified separately. No deployment is implied by a passing offline test.
 
----
+Developed by Vijay Kumar — [GitHub](https://github.com/Vijay07012006).
 
-## 🚀 Setup & Deployment Guide
+## Live production operations rollout
 
-### 1. Database Setup (Neon)
-1. Sign up on [Neon Database Console](https://neon.tech).
-2. Create a new project and copy the connection string.
-3. Save it to `DATABASE_URI`. The agent automatically runs schema and column migrations (`auto_action`, `follow_up_date`, etc.) on start.
-
-### 2. Slack App Configuration
-1. Go to [Slack API Dashboard](https://api.slack.com/apps).
-2. Create an App from scratch.
-3. **Socket Mode**: Turn on Socket Mode and generate an App-Level token (`SLACK_APP_TOKEN`) with `connections:write` scopes.
-4. **OAuth & Permissions**:
-   - Add Bot Token Scopes: `commands`, `chat:write`, `im:write`, `users:read`, `channels:read`, `groups:read`, `mpim:read`.
-   - Install App in Workspace to generate `SLACK_BOT_TOKEN`.
-5. **Event Subscriptions**: Enable Event Subscriptions and subscribe to bot events: `team_join`.
-6. **Slash Commands**: Create `/analyze` command.
-7. **Interactivity & Shortcuts**: Turn on Interactivity (Render host endpoint: `https://your-domain.com/slack/events`).
-
-### 3. Google Sheets Setup
-1. Create a service account on the Google Cloud Console and generate a JSON Key.
-2. Copy the entire contents of the key file into `GOOGLE_CREDENTIALS` in `.env`.
-3. Create a Google Sheet and share edit permissions with the service account email.
-4. Set the Sheet ID in `GOOGLE_SHEET_ID`. Ensure the sheet has a tab named `Sheet1`.
-
-### 4. Deploying to Render
-1. Create a Web Service on Render and point to your GitHub repository.
-2. Build Command: `npm install`
-3. Start Command: `npm start`
-4. Set all Environment Variables in Render configuration dashboard.
-
----
-
-## 📸 Recommended Screenshots
-
-Place these screenshots inside a `docs/` folder in your project repository to illustrate the features:
-
-1. **Member Analysis Block Alert**
-   - *Description*: Capture the detailed analysis message posted in the private Slack channel, showing fit score, insights, recommendations, and action buttons.
-   - *Placement*: Place below the **Autonomous Member Profiling & Scoring** description in the Features section.
-   - *Placeholder*: `![Member Analysis Alert in Slack](docs/member_analysis_slack.png)`
-
-2. **Autonomous DM Follow-up**
-   - *Description*: Capture a user's Slack DM receiving the automated trial message from the Bot when their fit score is $\ge 85$.
-   - *Placement*: Place below the **Rule-Based Autonomous Action Engine** details.
-   - *Placeholder*: `![Auto-DM Message](docs/auto_dm_slack.png)`
-
-3. **Google Sheets CRM Sync**
-   - *Description*: Capture rows in your shared Google Sheet detailing columns: `Date`, `Name`, `Email`, `Title`, `Score`, and `Trigger User/Agent` (`autonomous_agent`).
-   - *Placement*: Place below the **Google Sheets CRM Sync** feature bullet.
-   - *Placeholder*: `![Synced Leads in Google Sheets CRM](docs/google_sheets_crm.png)`
-
-4. **Analytics Web Dashboard**
-   - *Description*: Capture the redesigned light-theme `/dashboard` interface showing responsive statistics cards (maroon left border), trend charts, and the zebra-striped recent leads list.
-   - *Placement*: Place below the **Live Analytics Web Dashboard** description.
-   - *Placeholder*: `![Light-Theme Analytics Web Dashboard](docs/web_dashboard.png)`
-
----
-
-## 👨‍💻 Developer & License
-
-- **Developer**: Vijay Kumar
-- **License**: MIT License
+Set `PRODUCTION_READ_ONLY=true` for an initial rollout against an existing database: startup probes the existing member table but does not migrate it; member events, CRM actions and automatic/scheduled writes are disabled. The private dashboard reads the actual database, including legacy schemas; it refreshes every 30 seconds while visible, retains the current filters, and labels refresh failures. A protected, explicitly triggered integration check verifies a database read, a real Groq request using fictional input, Sheets metadata read (when configured), and posts a single labeled message to the verified private Slack operations channel. Checks have a five-minute process cooldown; no member or CRM row is created. Optional email requires the service's Resend credentials and verified sender (`RESEND_API_KEY`, `ALERT_EMAIL_FROM`, `ALERT_EMAIL_TO`); an email acceptance is not proof of mailbox delivery. The test button never accepts arbitrary messages or recipients. Do not switch off read-only mode before verifying the production database backup and reviewing the write gates and consent policy.

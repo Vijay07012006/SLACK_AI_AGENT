@@ -1,0 +1,52 @@
+name: Engineering verification
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: npm run build:demo
+      - run: npm audit --omit=dev --audit-level=high
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: pgtest
+          POSTGRES_PASSWORD: ci-local-test-only
+          POSTGRES_DB: slack_agent_test_ci
+        ports:
+          - 55447:5432
+        options: >-
+          --health-cmd "pg_isready -U pgtest -d slack_agent_test_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run test:postgres
+        env:
+          SLACK_AGENT_TEST_DATABASE_URI: postgresql://pgtest:ci-local-test-only@127.0.0.1:55447/slack_agent_test_ci
