@@ -94,3 +94,7 @@ Copy `.env.example` to an ignored `.env` only in an isolated local environment. 
 - Credential status and production host health must be verified separately. No deployment is implied by a passing offline test.
 
 Developed by Vijay Kumar — [GitHub](https://github.com/Vijay07012006).
+
+## Live production operations rollout
+
+Set `PRODUCTION_READ_ONLY=true` for an initial rollout against an existing database: startup probes the existing member table but does not migrate it; member events, CRM actions and automatic/scheduled writes are disabled. The private dashboard reads the actual database, including legacy schemas; it refreshes every 30 seconds while visible, retains the current filters, and labels refresh failures. A protected, explicitly triggered integration check verifies a database read, a real Groq request using fictional input, Sheets metadata read (when configured), and posts a single labeled message to the verified private Slack operations channel. Checks have a five-minute process cooldown; no member or CRM row is created. Optional email requires the service's Resend credentials and verified sender (`RESEND_API_KEY`, `ALERT_EMAIL_FROM`, `ALERT_EMAIL_TO`); an email acceptance is not proof of mailbox delivery. The test button never accepts arbitrary messages or recipients. Do not switch off read-only mode before verifying the production database backup and reviewing the write gates and consent policy.

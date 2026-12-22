@@ -11,6 +11,13 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  assert.equal((await p.query("SELECT to_regclass('member_analyses') AS relation")).rows[0].relation,null,'Database must start empty');
  await p.query(`CREATE TABLE member_analyses(id SERIAL PRIMARY KEY,member_id VARCHAR(255) UNIQUE,member_name VARCHAR(255) NOT NULL,member_email VARCHAR(255),member_title VARCHAR(255),member_timezone VARCHAR(100),fit_score INTEGER NOT NULL,insights JSONB,recommendations JSONB,research_data JSONB,analyzed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,sent_to_slack BOOLEAN DEFAULT FALSE,sent_to_slack_at TIMESTAMP,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
  await p.query("INSERT INTO member_analyses(member_id,member_name,fit_score) VALUES('ULEGACY','Synthetic legacy',12)");
+ // Verify the production read-only dashboard against the legacy schema before any migration.
+ const {SlackAIAgent}=await import('../index.js');
+ const express=(await import('express')).default;
+ const legacyAgent=Object.create(SlackAIAgent.prototype);legacyAgent.app=express();legacyAgent.pool=p;legacyAgent.readOnly=true;legacyAgent.thresholds={dm:85,sales:60};
+ process.env.DASHBOARD_TOKEN='test-private-dashboard-token-'.repeat(2);legacyAgent.setupExpress();
+ const server=legacyAgent.app.listen(0,'127.0.0.1');
+ try{await new Promise(r=>server.once('listening',r));const response=await fetch('http://127.0.0.1:'+server.address().port+'/dashboard',{headers:{authorization:'Bearer '+process.env.DASHBOARD_TOKEN}});assert.equal(response.status,200);assert.match(await response.text(),/Synthetic legacy/);assert.equal((await p.query("SELECT COUNT(*) AS count FROM information_schema.columns WHERE table_name='member_analyses' AND column_name='crm_sync_state'")).rows[0].count,'0');}finally{await new Promise(r=>server.close(r));delete process.env.DASHBOARD_TOKEN;}
  await Promise.all([db.initDatabase(),db.initDatabase()]);
  const old=await db.getMemberById('ULEGACY');assert.equal(old.fit_score,12);for(const k of ['auto_action','crm_sync_state','review_state','follow_up_claimed_at','follow_up_notified_at'])assert.ok(k in old,k);
  const member={id:'USYNTHETIC',name:'Synthetic member',email:'not-real@example.invalid',title:'QA'};
@@ -28,7 +35,6 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  const crm=await Promise.all(Array.from({length:12},()=>db.claimCRMSync(id)));assert.equal(crm.filter(Boolean).length,1);await db.markCRMSync(id,'sent');await db.markCRMSync(id,'uncertain');assert.equal((await db.getAnalysisById(id)).crm_sync_state,'sent');assert.equal(await db.claimCRMSync(id),false);
  const ignoredId=await db.saveMemberAnalysis({...member,id:'UIGNORE'},a,[]);await db.markReviewed(ignoredId,'UOPERATOR');assert.equal(await db.claimAutomaticAction(ignoredId,'tag_sales'),false);assert.equal(await db.claimCRMSync(ignoredId),false);
  assert.equal(Number((await p.query("SELECT COUNT(*) FROM member_analyses WHERE member_id='USYNTHETIC'")).rows[0].count),1);
- const {SlackAIAgent}=await import('../index.js');
  const agent=Object.create(SlackAIAgent.prototype);
  agent.dependencies={getAnalysisById:db.getAnalysisById,claimCRMSync:db.claimCRMSync,markCRMSync:db.markCRMSync};
  const second=await db.saveMemberAnalysis({...member,id:'UCRMSYNTH'},a,[]);let writes=0;
