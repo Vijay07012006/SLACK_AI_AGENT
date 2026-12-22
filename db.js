@@ -6,8 +6,11 @@ import { databaseConfig } from './src/services/db-config.js';
 
 dotenv.config();
 
+const config = databaseConfig();
+const lockPool = new Pool({...config,max:4,idleTimeoutMillis:30000,connectionTimeoutMillis:10000});
+lockPool.on('error',()=>logger.error('Advisory lock connection error'));
 const pool = new Pool({
-  ...databaseConfig(),
+  ...config,
   max: 20,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
@@ -24,6 +27,8 @@ pool.on('error', (err) => {
 export async function initDatabase() {
   const client = await pool.connect();
   try {
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('slack-agent-schema-v2'))");
     await client.query(`
       CREATE TABLE IF NOT EXISTS member_analyses (
         id SERIAL PRIMARY KEY,
@@ -70,8 +75,10 @@ export async function initDatabase() {
     `);
 
     await client.query(`ALTER TABLE member_analyses ADD COLUMN IF NOT EXISTS crm_sync_state VARCHAR(32), ADD COLUMN IF NOT EXISTS crm_synced_at TIMESTAMP, ADD COLUMN IF NOT EXISTS review_state VARCHAR(32), ADD COLUMN IF NOT EXISTS review_by VARCHAR(255), ADD COLUMN IF NOT EXISTS follow_up_notified_at TIMESTAMP, ADD COLUMN IF NOT EXISTS follow_up_claimed_at TIMESTAMP`);
+    await client.query('COMMIT');
     logger.info('Database schema initialized and migrated');
   } catch (error) {
+    try { await client.query('ROLLBACK'); } catch {}
     logger.error('Failed to initialize database');
     throw error;
   } finally {
@@ -229,13 +236,13 @@ export async function markAutoDMSent(analysisId) {
 }
 
 export async function closeDatabase() {
-  await pool.end();
+  await Promise.all([pool.end(),lockPool.end()]);
   logger.info('Database connection pool closed');
 }
 
 export default pool;
 export async function withMemberAnalysisLock(memberId, task) {
-  const client = await pool.connect();
+  const client = await lockPool.connect();
   let discard = false;
   try {
     await client.query('BEGIN');
@@ -251,5 +258,5 @@ export async function withMemberAnalysisLock(memberId, task) {
 export async function claimAutomaticAction(id,kind){const result=await pool.query("UPDATE member_analyses SET auto_action=$2,auto_action_note='Claimed; delivery pending reconciliation',auto_action_at=NOW() WHERE id=$1 AND auto_action IS NULL AND review_state IS DISTINCT FROM 'ignored'",[id,kind+'_pending']);return result.rowCount===1;}
 export async function getAnalysisById(id){const result=await pool.query('SELECT * FROM member_analyses WHERE id=$1',[id]);return result.rows[0]??null;}
 export async function claimCRMSync(id){const result=await pool.query("UPDATE member_analyses SET crm_sync_state='pending' WHERE id=$1 AND crm_sync_state IS NULL AND review_state IS DISTINCT FROM 'ignored'",[id]);return result.rowCount===1;}
-export async function markCRMSync(id,state){await pool.query("UPDATE member_analyses SET crm_sync_state=$2,crm_synced_at=CASE WHEN $2='sent' THEN NOW() ELSE crm_synced_at END WHERE id=$1",[id,state]);}
+export async function markCRMSync(id,state){await pool.query("UPDATE member_analyses SET crm_sync_state=$2,crm_synced_at=CASE WHEN $2='sent' THEN NOW() ELSE crm_synced_at END WHERE id=$1 AND crm_sync_state='pending' AND $2 IN ('sent','uncertain')",[id,state]);}
 export async function markReviewed(id,userId){await pool.query("UPDATE member_analyses SET review_state='ignored',review_by=$2 WHERE id=$1",[id,userId]);}

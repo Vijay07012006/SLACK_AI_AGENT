@@ -5,6 +5,13 @@ export function databaseConfig(env=process.env) {
   let uri;
   try { uri = new URL(raw); } catch { throw new Error('DATABASE_URI is not a valid PostgreSQL URL'); }
   if (!['postgres:','postgresql:'].includes(uri.protocol)) throw new Error('DATABASE_URI must use PostgreSQL');
+  const permitted=new Set(['sslmode','ssl','uselibpqcompat','channel_binding']);
+  const seen=new Set();
+  for (const [key,value] of uri.searchParams) {
+    if (!permitted.has(key) || seen.has(key)) throw new Error('Unsupported or duplicate database connection parameter');
+    if (key==='channel_binding' && !['disable','prefer','require'].includes(value)) throw new Error('Invalid channel binding setting');
+    seen.add(key);
+  }
   const local = ['localhost','127.0.0.1','[::1]'].includes(uri.hostname);
   const tls = env.DB_SSL_ENABLED !== 'false';
   if (!tls && !local) throw new Error('TLS cannot be disabled for a remote database');

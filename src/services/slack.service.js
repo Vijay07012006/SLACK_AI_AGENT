@@ -5,8 +5,8 @@ const joinDebounceMap = new Map();
 
 export async function getUserInfo(webClient, userId) {
   const result = await webClient.users.info({ user: userId });
-  const user = result.user;
-  if (!result.ok || !user) throw new Error("Slack member lookup failed");
+  const user = result?.user;
+  if (!result?.ok || !user) throw new Error("Slack member lookup failed");
   return {
     id: user.id,
     isBot: !!user.is_bot || !!user.is_app_user,
@@ -40,12 +40,12 @@ export async function getChannelInfo(webClient, channelId) {
     };
   } catch (error) {
     logger.info("Slack channel operation completed or skipped");
-    return { id: channelId, name: "unknown-channel", isPrivate: true };
+    return null;
   }
 }
 
 export async function analyzeChannelJoin(webClient, userInfo, channelInfo) {
-  if(userInfo?.isBot || userInfo?.deleted) return;
+  if(!channelInfo || userInfo?.isBot || userInfo?.deleted) return false;
   // Check env var or fallback
   let allowedChannels = [];
   if (process.env.NOTIFICATION_CHANNELS) {
@@ -56,7 +56,7 @@ export async function analyzeChannelJoin(webClient, userInfo, channelInfo) {
 
   const channelName = (channelInfo.name || '').toLowerCase();
   if (!allowedChannels.includes(channelName)) {
-    logger.info(`Skipping channel-join notification: #${escapeSlack(channelInfo.name,100)} is not in allowed channels [${allowedChannels.join(', ')}]`);
+    logger.info("Skipping unconfigured channel-join notification");
     return;
   }
 
@@ -66,7 +66,7 @@ export async function analyzeChannelJoin(webClient, userInfo, channelInfo) {
   if (joinDebounceMap.has(debounceKey)) {
     const lastTime = joinDebounceMap.get(debounceKey);
     if (now - lastTime < 10000) {
-      logger.info(`Debouncing duplicate channel-join notification for ${escapeSlack(userInfo.name,100)} in #${escapeSlack(channelInfo.name,100)}`);
+      logger.info("Debouncing duplicate channel-join notification");
       return;
     }
   }
@@ -79,7 +79,7 @@ export async function analyzeChannelJoin(webClient, userInfo, channelInfo) {
     }
   }
 
-  logger.info(`Posting channel-join notification: ${escapeSlack(userInfo.name,100)} joined #${escapeSlack(channelInfo.name,100)}`);
+  logger.info("Posting channel-join notification");
 
   const message = {
     channel: process.env.SLACK_PRIVATE_CHANNEL_ID,
@@ -105,10 +105,11 @@ export async function analyzeChannelJoin(webClient, userInfo, channelInfo) {
   };
 
   try {
-    await webClient.chat.postMessage(message);
-    logger.info(`Posted channel-join notification for ${escapeSlack(userInfo.name,100)}`);
+    const result=await webClient.chat.postMessage(message);
+    if(result?.ok!==true)return false;
+    logger.info("Channel-join notification accepted");return true;
   } catch (error) {
-    logger.info("Slack channel operation completed or skipped");
+    logger.warn("Channel notification failed or uncertain");return false;
   }
 }
 
@@ -145,7 +146,7 @@ export function buildAnalysisBlocks(memberInfo, analysis) {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Insights:*\n${analysis.insights
+        text: `*Insights:*\n${analysis.insights.slice(0,5)
           .map((insight) => `• ${escapeSlack(insight,400)}`)
           .join("\n")}`,
       },
@@ -157,7 +158,7 @@ export function buildAnalysisBlocks(memberInfo, analysis) {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Recommendations:*\n${analysis.recommendations
+        text: `*Recommendations:*\n${analysis.recommendations.slice(0,3)
           .map((rec) => `• ${escapeSlack(rec,400)}`)
           .join("\n")}`,
       },
@@ -195,6 +196,7 @@ export async function postAnalysisToChannel(webClient, memberInfo, analysis, res
       channel: channelId,
       text: `New Member Analysis: ${escapeSlack(memberInfo.name,100)} (${analysis.fitScore}/100)`,
       blocks: blocks,
+      unfurl_links:false,unfurl_media:false,
     });
     if (result?.ok !== true) return false;
     logger.info("Analysis posted to private channel");

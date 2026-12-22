@@ -1,6 +1,38 @@
-# Slack AI Agent & Community CRM
+# Slack AI Agent & Community CRM — Operations Studio
 
 A Node.js/Express application using Slack Bolt, PostgreSQL, and Groq via LangChain to help community operators review product relevance and manage a CRM. Scores are suggestions for human review, not verified assessments of a person. No automatic participation or outreach is enabled by default.
+
+## 60-second reviewer tour
+
+1. Open [the self-contained synthetic dashboard preview](docs/demo.html) locally, or run `npm ci && npm run demo` and visit `http://localhost:3000/demo`. No provider credentials or database required.
+2. Read the architecture diagram and inspect the [automated tests](test/).
+3. Run `npm test` for synthetic application, HTTP and dashboard interaction tests. Run `npm run test:postgres` against a dedicated local test database using the [staging checklist](docs/staging-checklist.md).
+4. Review security and operational controls before enabling any live automation.
+
+All example names, scores and records in the demo are fictional. A real operations dashboard remains authenticated and its data is read-only.
+
+```mermaid
+flowchart LR
+  S[Slack Socket Mode] --> G{Event opt-in / operator gate}
+  G -->|authorized| Q[Bounded serial work queue]
+  G -->|denied| X[No action]
+  Q --> D{Recent analysis / DB lock}
+  D -->|duplicate| X
+  D -->|new| R[Optional allowlisted HTTPS research]
+  R --> A[Groq via LangChain]
+  A --> V{JSON schema valid?}
+  V -->|no| M[Manual review; no external action]
+  V -->|yes| P[(PostgreSQL analysis)]
+  P --> H[Private dashboard and Slack operator review]
+  H --> C{Authorized CRM action}
+  C -->|claim acquired| W[Google Sheets RAW write]
+  C -->|already claimed| X
+  P --> E{Optional action / consent}
+  E -->|opted in| K[Provider confirmation]
+  K -->|confirmed| T[Persist success]
+  K -->|uncertain| U[Manual reconciliation]
+  F[Fixed fictional fixture] --> I[Standalone public demo]
+```
 
 ## Architecture
 - Slack Socket Mode receives join events and commands; an opt-in event gate and serial queue constrain processing.
@@ -8,7 +40,7 @@ A Node.js/Express application using Slack Bolt, PostgreSQL, and Groq via LangCha
 - Optional company research accepts exact explicitly approved HTTPS domains, does not follow redirects, and rejects nonpublic IPv4 destinations. No identity matching by name.
 - AI output undergoes strict schema validation; input excludes member names and email addresses from the model call. Invalid output fails closed.
 - PostgreSQL saves analyses and provides per-member transaction-scoped advisory locking, duplicate prevention, and action claims.
-- Operations dashboard requires a secret token, renders HTML escaped server-side, contains no third-party assets or email addresses, and provides aggregate counts and recent trends.
+- Operations Studio requires a secret token, renders HTML escaped server-side, contains no third-party assets or email addresses, and supports keyboard-accessible search, sort, score/status filters, chart selectors, and review/CRM indicators.
 - Google Sheets CRM is a manual operator action using saved record IDs and RAW cell writes. An uncertain delivery stays pending/uncertain; reconcile manually.
 - Autonomous internal sales alerts and member DMs are opt-in. A DM additionally requires a specific consented Slack user ID and HTTPS trial URL.
 - Digest and follow-up reminders are opt-in at 09:00 Asia/Kolkata. Follow-ups distinguish claimed from confirmed notifications.
@@ -21,7 +53,7 @@ npm ci
 npm test
 ```
 
-Offline tests use synthetic Slack users, stubbed provider calls, a fake DB and a localhost HTTP server. They do not require real tokens, real member data, or a running database. The default test suite does not execute `testdb.js`.
+Offline tests use synthetic Slack users, stubbed provider calls, a fake DB and a localhost HTTP server. They do not require real tokens, real member data, or a running database. The default test suite does not execute `testdb.js`. The integration suite refuses non-local/non-test database URLs and requires an empty disposable database.
 
 ## Configuration
 
@@ -41,9 +73,10 @@ Copy `.env.example` to an ignored `.env` only in an isolated local environment. 
 | AUTO_DM_THRESHOLD, SALES_TAG_THRESHOLD | Integers 0–100, sales threshold must not exceed DM threshold |
 | GOOGLE_CREDENTIALS, GOOGLE_SHEET_ID | Optional staging Google Sheets service-account credential and spreadsheet ID |
 | DIGEST_ENABLED, FOLLOW_UP_ENABLED | Optional scheduled internal reports; false by default |
+| DEMO_ENABLED | Opt-in public synthetic-only demo route in agent mode; standalone npm run demo needs no live credentials |
 | COMPANY_NAME, COMPANY_PRODUCT, PORT, NODE_ENV | Application configuration |
 
-`/health` is an HTTP liveness endpoint; a 200 is not proof of current provider tokens or database health. The public development analysis endpoint has been removed.
+`/health` is HTTP liveness. `/ready` checks startup/drain status and runs a bounded database probe. Authenticated `/status` exposes only aggregate queue counters, not secrets or personal records. Neither proves every external credential is valid. The public development analysis endpoint has been removed.
 
 ## Staging and rollout checklist
 1. Create a dedicated test workspace/channel, isolated PostgreSQL database, optional test spreadsheet and staging Groq key. Do not copy production member data.
@@ -54,7 +87,7 @@ Copy `.env.example` to an ignored `.env` only in an isolated local environment. 
 6. Review the branch and explicitly approve deployment only once staging succeeds; do not enable automatic DM without recorded consent.
 
 ## Remaining work
-- Real PostgreSQL migration/concurrency integration tests and staging Slack/Groq/Sheets contract tests.
+- Real provider staging Slack/Groq/Sheets contract tests (credentials and dedicated workspace/sheet required); actual local PostgreSQL regression is implemented.
 - Data retention and deletion policy, role/timezone migration, per-workspace tenancy if needed, and explicit operator reconciliation UI.
 - Credential status and production host health must be verified separately. No deployment is implied by a passing offline test.
 

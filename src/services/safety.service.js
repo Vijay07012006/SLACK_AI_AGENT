@@ -1,6 +1,14 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 export const escapeHTML = (value = '') => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export const escapeSlack = (value = '', max=1000) => String(value ?? '').slice(0,max).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+export function escapeSlack(value='',max=1000){
+  let out='';
+  for(const c of String(value??'')){
+    const encoded=({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]??c;
+    if(out.length+encoded.length>max)break;
+    out+=encoded;
+  }
+  return out;
+}
 export const validMemberId = id => typeof id === 'string' && /^[UW][A-Z0-9]+$/.test(id);
 export const parseIds = value => new Set(String(value ?? '').split(',').map(s=>s.trim()).filter(validMemberId));
 export function getThresholds(env=process.env) {

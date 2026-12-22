@@ -1,3 +1,4 @@
+import { renderDashboard, demoDashboardView, dashboardHeaders, registerDashboardAssets } from './src/dashboard/render.js';
 import { pathToFileURL } from 'node:url';
 import { escapeHTML, escapeSlack, validMemberId, isOperator, isAllowedDM, getThresholds, dashboardAuth, parseTrialUrl } from './src/services/safety.service.js';
 import 'express-async-errors';
@@ -87,6 +88,7 @@ export class SlackAIAgent {
 
     // P-Queue for Slack Events (Bug 11)
     this.queue = new PQueue({ concurrency: 1 });
+    this.maxQueue = 100; this.metrics = {queued:0,completed:0,rejected:0,failed:0}; this.ready = false; this.stopping = false;
     logger.info("Initializing PQueue with concurrency 1");
 
     // Google Sheets Auth Setup
@@ -107,18 +109,46 @@ export class SlackAIAgent {
     this.autonomousEnabled = process.env.AUTO_ENABLED === 'true';
     this.thresholds = getThresholds();
     this.pool = pool;
-    this.dependencies = {withMemberAnalysisLock,getLastAnalysisTime,doBasicResearch,analyzeWithAI,saveMemberAnalysis,postAnalysisToChannel,markAsSentToSlack,claimAutomaticAction,markAutomaticAction,markAutoDMSent};
+    this.dependencies = {withMemberAnalysisLock,getLastAnalysisTime,doBasicResearch,analyzeWithAI,saveMemberAnalysis,postAnalysisToChannel,markAsSentToSlack,claimAutomaticAction,markAutomaticAction,markAutoDMSent,getMemberById,getAnalysisById,claimCRMSync,markCRMSync,markReviewed};
     logger.info(`Autonomous Decision Engine enabled: ${this.autonomousEnabled}`);
 
     this.setupSlackEvents();
     this.setupExpress();
   }
 
+  async enqueue(task) {
+    const metrics=this.metrics??(this.metrics={queued:0,completed:0,rejected:0,failed:0});
+    if(this.stopping || (Number(this.queue.size)||0)+(Number(this.queue.pending)||0)>=(this.maxQueue??100)){
+      metrics.rejected++; throw new Error('Work queue unavailable or full');
+    }
+    metrics.queued++;
+    try { const result=await this.queue.add(task); metrics.completed++; return result; }
+    catch(error){metrics.failed++;throw error;}
+  }
+
+  async appendCRM(row,operatorId){
+    if(!this.sheetsAuth||!process.env.GOOGLE_SHEET_ID)throw new Error('Google Sheets not configured');
+    const auth=await this.sheetsAuth.getClient();const sheets=google.sheets({version:'v4',auth});
+    const result=await sheets.spreadsheets.values.append({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:'Sheet1!A:F',valueInputOption:'RAW',requestBody:{values:[[new Date().toISOString(),row.member_name,row.member_email??'',row.member_title??'',row.fit_score,operatorId]]}});
+    return result.data?.updates?.updatedRows===1;
+  }
+
+  async syncCRM(id,operatorId){
+    const d=this.dependencies;
+    const row=await d.getAnalysisById(id);
+    if(!row||row.review_state==='ignored')return 'unavailable';
+    if(!await d.claimCRMSync(id))return 'claimed';
+    try { if(!await this.appendCRM(row,operatorId))throw new Error('Delivery not confirmed'); }
+    catch{await d.markCRMSync(id,'uncertain');return 'uncertain';}
+    // A provider-confirmed append followed by DB error remains pending; don't retry blindly.
+    try{await d.markCRMSync(id,'sent');return 'sent';}catch{return 'uncertain';}
+  }
+
   setupSlackEvents() {
     // Event: new member joins workspace (team_join)
     this.slackApp.event("team_join", async ({ event }) => {
       if (process.env.MEMBER_ANALYSIS_ENABLED !== "true") return;
-      this.queue.add(async () => {
+      this.enqueue(async () => {
         try {
           logger.info("New member join event received");
           const userInfo = await getUserInfo(this.webClient, event.user.id);
@@ -126,13 +156,13 @@ export class SlackAIAgent {
         } catch (error) {
           logger.error('Error processing team_join');
         }
-      });
+      }).catch(()=>logger.warn('Team join queue unavailable'));
     });
 
     // Event: member joins a channel (member_joined_channel)
     this.slackApp.event("member_joined_channel", async ({ event }) => {
       if (process.env.CHANNEL_NOTIFICATIONS_ENABLED !== "true") return;
-      this.queue.add(async () => {
+      this.enqueue(async () => {
         try {
           // BUG 4: Fix Channel Type Filter (remove the event.channel_type === "C" condition)
           logger.info("Member channel-join event received");
@@ -142,7 +172,7 @@ export class SlackAIAgent {
         } catch (error) {
           logger.error('Error processing member_joined_channel');
         }
-      });
+      }).catch(()=>logger.warn('Channel event queue unavailable'));
     });
 
     this.slackApp.error(async (error) => {
@@ -153,7 +183,7 @@ export class SlackAIAgent {
     this.slackApp.command("/analyze", async ({ command, ack, respond, client }) => {
       await ack();
       const say = message => respond(typeof message === "string" ? { text: message, response_type: "ephemeral" } : {...message,response_type:"ephemeral"});
-      if (!isOperator(command.user_id, command.channel_id)) { await say("Not authorized to analyze members."); return; }
+      if (this.stopping || !isOperator(command.user_id, command.channel_id)) { await say("Not authorized to analyze members."); return; }
       try {
         const text = (command.text || "").trim();
         const match = text.match(/^<@([UW][A-Z0-9]+)(?:\|[^>]+)?>$/) || text.match(/^@?([UW][A-Z0-9]+)$/);
@@ -163,7 +193,7 @@ export class SlackAIAgent {
         logger.info("Authorized manual analysis requested");
 
         // Fetch existing analysis from db
-        const existing = await getMemberById(userId);
+        const existing = await this.dependencies.getMemberById(userId);
         if (existing) {
           logger.info("Existing member analysis found");
           
@@ -192,7 +222,7 @@ export class SlackAIAgent {
           });
 
           await say({
-            text: `Existing analysis for ${memberInfo.name}`,
+            text: `Existing analysis for ${escapeSlack(memberInfo.name,100)}`,
             blocks: blocks,
           });
           return;
@@ -202,15 +232,15 @@ export class SlackAIAgent {
         const userInfo = await getUserInfo(client, userId);
         
         // Run full analysis
-        const analysis = await this.queue.add(() => this.analyzeAndPostMember(userInfo));
+        const analysis = await this.enqueue(() => this.analyzeAndPostMember(userInfo));
         if (!analysis) {
-          await say(`Analysis for ${userInfo.name} skipped (duplicate/recent).`);
+          await say(`Analysis for ${escapeSlack(userInfo.name,100)} skipped (duplicate/recent).`);
           return;
         }
 
         const blocks = buildAnalysisBlocks(userInfo, analysis);
         await say({
-          text: `New Member Analysis for ${userInfo.name}`,
+          text: `New Member Analysis for ${escapeSlack(userInfo.name,100)}`,
           blocks: blocks,
         });
 
@@ -222,33 +252,46 @@ export class SlackAIAgent {
 
     this.slackApp.action('crm_add', async ({ack,body,respond})=>{
       await ack();const reply=async text=>{if(respond)await respond({text,response_type:'ephemeral'});};
-      if(!isOperator(body.user?.id,body.channel?.id??body.container?.channel_id)){await reply('Not authorized.');return;}
+      if(this.stopping||!isOperator(body.user?.id,body.channel?.id??body.container?.channel_id)){await reply('Not authorized.');return;}
       const value=body.actions?.[0]?.value;if(!/^\d+$/.test(value??'')){await reply('This analysis is missing its saved ID; run /analyze again.');return;}
       if(!this.sheetsAuth||!process.env.GOOGLE_SHEET_ID){await reply('Google Sheets CRM is not configured.');return;}
       const id=Number(value);if(!Number.isSafeInteger(id)||id<1){await reply('Invalid analysis ID.');return;}
       try{
-        const row=await getAnalysisById(id);if(!row||row.review_state==='ignored'){await reply('Analysis not available for CRM.');return;}
-        if(!await claimCRMSync(id)){await reply('CRM delivery already recorded or pending reconciliation.');return;}
-        try{const auth=await this.sheetsAuth.getClient();const sheets=google.sheets({version:'v4',auth});const result=await sheets.spreadsheets.values.append({spreadsheetId:process.env.GOOGLE_SHEET_ID,range:'Sheet1!A:F',valueInputOption:'RAW',requestBody:{values:[[new Date().toISOString(),row.member_name,row.member_email??'',row.member_title??'',row.fit_score,body.user.id]]}});if(result.data?.updates?.updatedRows!==1)throw new Error('Delivery not confirmed');await markCRMSync(id,'sent');await reply('CRM row added.');}
-        catch{await markCRMSync(id,'uncertain');await reply('CRM delivery not confirmed; check existing Sheet before retrying.');}
+        const outcome=await this.syncCRM(id,body.user.id);
+        const messages={sent:'CRM row added.',claimed:'CRM delivery already recorded or pending reconciliation.',unavailable:'Analysis not available for CRM.',uncertain:'CRM delivery not confirmed; check existing Sheet before retrying.'};
+        await reply(messages[outcome]??'CRM operation unavailable.');
       }catch{logger.error('CRM operation failed');await reply('CRM operation unavailable.');}
     });
     this.slackApp.action('ignore',async({ack,body,respond})=>{
       await ack(); const reply=async text=>{if(respond)await respond({text,response_type:'ephemeral'});};
-      if(!isOperator(body.user?.id,body.channel?.id??body.container?.channel_id)){await reply('Not authorized.');return;}
+      if(this.stopping||!isOperator(body.user?.id,body.channel?.id??body.container?.channel_id)){await reply('Not authorized.');return;}
       const raw=body.actions?.[0]?.value;if(!/^\d+$/.test(raw??'')||!Number.isSafeInteger(Number(raw))||Number(raw)<1){await reply('Missing analysis ID.');return;}
-      try{const row=await getAnalysisById(Number(raw));if(!row){await reply('Analysis not found.');return;}await markReviewed(Number(raw),body.user.id);await reply('Review marked ignored.');}catch{await reply('Could not record review.');}
+      try{const row=await this.dependencies.getAnalysisById(Number(raw));if(!row){await reply('Analysis not found.');return;}await this.dependencies.markReviewed(Number(raw),body.user.id);await reply('Review marked ignored.');}catch{await reply('Could not record review.');}
     });
   }
 
   setupExpress() {
     this.app.disable("x-powered-by");
+    registerDashboardAssets(this.app);
+    this.app.get("/demo",(_req,res)=>process.env.DEMO_ENABLED==="true"?dashboardHeaders(res).send(renderDashboard(demoDashboardView())):res.sendStatus(404));
     this.app.use(express.json({limit:"32kb"}));
 
     // Health check
     this.app.get("/health", (req, res) => {
-      res.json({ status: "healthy", timestamp: new Date().toISOString() });
+      res.json({ status: "alive", timestamp: new Date().toISOString() });
     });
+
+    // Readiness is deliberately different from liveness and does not expose provider details.
+    this.app.get('/ready', async (_req,res)=>{
+      if(!this.ready||this.stopping)return res.status(503).json({status:'not_ready'});
+      let timeout;
+      try{
+        await Promise.race([this.pool.query({text:'SELECT 1',query_timeout:2000}),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('readiness timeout')),2500);})]);
+        return res.json({status:'ready'});
+      }catch{return res.status(503).json({status:'not_ready'});}
+      finally{clearTimeout(timeout);}
+    });
+    this.app.get('/status',dashboardAuth(),(_req,res)=>res.json({ready:!!this.ready&&!this.stopping,mode:this.autonomousEnabled?'automatic_configured':'manual',queue:{waiting:Number(this.queue?.size)||0,running:Number(this.queue?.pending)||0,limit:this.maxQueue??100},metrics:this.metrics??{queued:0,completed:0,rejected:0,failed:0}}));
 
     // Web Dashboard
     this.app.get("/dashboard", dashboardAuth(), async (req, res) => {
@@ -267,7 +310,7 @@ export class SlackAIAgent {
           GROUP BY DATE(analyzed_at) 
           ORDER BY date
         `);
-        const recent = await client.query('SELECT member_name, fit_score, analyzed_at, member_title FROM member_analyses ORDER BY analyzed_at DESC LIMIT 10');
+        const recent = await client.query('SELECT member_name, fit_score, analyzed_at, member_title, review_state, crm_sync_state FROM member_analyses ORDER BY analyzed_at DESC LIMIT 10');
         const distribution = await client.query(`
           SELECT 
             CASE 
@@ -312,19 +355,7 @@ export class SlackAIAgent {
         const distLabels = Object.keys(distBuckets);
         const distValues = Object.values(distBuckets);
 
-        res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
-        res.set('X-Content-Type-Options', 'nosniff');
-        res.set('Referrer-Policy', 'no-referrer');
-        const dateFmt = value => escapeHTML(new Date(value).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'}));
-        const rows = recent.rows.map(r => `<tr><td>${escapeHTML(r.member_name)}</td><td>${escapeHTML(r.member_title || 'N/A')}</td><td>${escapeHTML(r.fit_score)}/100</td><td>${dateFmt(r.analyzed_at)}</td></tr>`).join('');
-        const bars = (labels,values) => labels.map((label,i) => `<div class="bar-row"><span>${escapeHTML(label)}</span><meter min="0" max="${Math.max(1,...values.map(v=>Number(v)||0))}" value="${Math.max(0,Number(values[i])||0)}"></meter><strong>${escapeHTML(values[i]||0)}</strong></div>`).join('');
-        res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Slack AI Agent · Operations dashboard</title>
-          <style>body{margin:0;background:#f5f6fa;color:#202334;font:15px system-ui,sans-serif}main{max-width:1160px;margin:auto;padding:32px}h1{font-size:28px;margin:0 0 4px}h2{font-size:18px}.muted{color:#5e6676}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin:24px 0}.card,section{background:white;border:1px solid #dfe3eb;border-radius:14px;padding:20px;box-shadow:0 3px 14px #2023340d}.card strong{font-size:34px;display:block;color:#51327d}.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin:16px 0}.bar-row{display:grid;grid-template-columns:78px 1fr 35px;gap:10px;align-items:center;margin:9px 0}meter{width:100%}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px;border-bottom:1px solid #e5e7ed}th{font-size:13px;color:#5e6676}footer{margin-top:16px;color:#5e6676}</style></head>
-          <body><main><h1>Slack AI Agent</h1><div class="muted">Private operations dashboard · Updated ${escapeHTML(lastUpdated)} IST</div>
-          <div class="grid"><div class="card">Total members<strong>${totalCount}</strong></div><div class="card">Average suggested fit<strong>${avgScore}</strong></div><div class="card">At or above ${this.thresholds.dm}<strong>${highFitCount}</strong></div><div class="card">Analyzed today<strong>${todayCount}</strong></div></div>
-          <div class="cols"><section><h2>Recent analysis trend</h2>${bars(trendLabels,trendValues)||'No data'}</section><section><h2>Score distribution</h2>${bars(distLabels,distValues)}</section></div>
-          <section><h2>Latest analyses</h2><p class="muted">Email addresses are omitted. Scores are suggestions for human review.</p><div class="table-wrap"><table><thead><tr><th>Member</th><th>Role</th><th>Score</th><th>Analyzed</th></tr></thead><tbody>${rows||'<tr><td colspan="4">No analyses yet</td></tr>'}</tbody></table></div></section>
-          <footer>Authenticated view · No external scripts or fonts</footer></main></body></html>`);
+        dashboardHeaders(res).send(renderDashboard({totalCount,avgScore,highFitCount,todayCount,threshold:this.thresholds.dm,lastUpdated,trendLabels,trendValues,distLabels,distValues,recent:recent.rows,autoEnabled:this.autonomousEnabled}));
       } catch (error) {
         res.status(500).send('Dashboard unavailable');
       } finally {
@@ -343,7 +374,7 @@ export class SlackAIAgent {
 
   // ---------- Full member analysis (for team_join) ----------
   async analyzeAndPostMember(memberInfo){
-    if(!memberInfo||!validMemberId(memberInfo.id)||memberInfo.isBot||memberInfo.deleted)return null;
+    if(this.stopping||!memberInfo||!validMemberId(memberInfo.id)||memberInfo.isBot||memberInfo.deleted)return null;
     const d=this.dependencies;
     return d.withMemberAnalysisLock(memberInfo.id,async()=>{
       const last=await d.getLastAnalysisTime(memberInfo.id);
@@ -419,13 +450,8 @@ export class SlackAIAgent {
       text += `---------------------------------------------------\n`;
       text += `Total members in system: ${totalCount.rows[0].count}`;
       
-      await this.webClient.chat.postMessage({
-        channel: process.env.SLACK_PRIVATE_CHANNEL_ID,
-        text: text,
-        unfurl_links: false
-      });
-      
-      logger.info('Daily digest sent successfully.');
+      const posted=await this.webClient.chat.postMessage({channel:process.env.SLACK_PRIVATE_CHANNEL_ID,text,unfurl_links:false});
+      if(posted?.ok===true)logger.info("Daily digest accepted");else logger.warn("Daily digest delivery uncertain");
     } catch (error) {
       logger.error('Daily digest failed');
     } finally {
@@ -446,6 +472,7 @@ export class SlackAIAgent {
 
       // Start Slack socket connection first
       await this.slackApp.start();
+      this.ready=true;
       logger.info("Slack bot successfully started");
 
       this.cronTasks = [];
@@ -477,39 +504,45 @@ export class SlackAIAgent {
       logger.info("Slack AI Agent is running and ready to process events.");
 
     } catch (error) {
+      this.ready=false;
       logger.error('Failed to start');
-      process.exit(1);
+      throw error;
     }
   }
 
   // ---------- Graceful shutdown ----------
   async stop() {
-    logger.info("Shutting down Slack AI Agent...");
-    try {
-      for (const task of this.cronTasks ?? []) task.stop();
-      await this.slackApp.stop();
-      if (this.server) {
-        await new Promise((resolve, reject) => {
-          this.server.close((err) => {
-            if (err) reject(err);
-            else resolve();
-          });
-        });
-      }
+    if(this.stopPromise)return this.stopPromise;
+    this.stopping=true;this.ready=false;
+    this.stopPromise=(async()=>{
+      for(const task of this.cronTasks??[])task.stop();
+      await this.slackApp.stop().catch(()=>logger.warn('Slack receiver stop not confirmed'));
+      let timer;
+      try{await Promise.race([this.queue.onIdle(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('queue drain timeout')),10000)})]);}
+      finally{clearTimeout(timer);}
+      if(this.server)await new Promise((resolve,reject)=>{const kill=setTimeout(()=>this.server.closeAllConnections?.(),3000);this.server.close(err=>{clearTimeout(kill);err?reject(err):resolve()});});
       await closeDatabase();
-      logger.info("Shutdown complete.");
-    } catch (error) {
-      logger.error('Error during shutdown');
-    }
-    process.exit(0);
+    })();
+    return this.stopPromise;
   }
 }
 
-// ---------- Instantiate only when explicitly run ----------
+// Standalone public portfolio preview: deliberately never constructs SlackAIAgent.
+export function createDemoApp() {
+  const app=express();app.disable('x-powered-by');registerDashboardAssets(app);
+  const demo=(_req,res)=>dashboardHeaders(res).send(renderDashboard(demoDashboardView()));
+  app.get('/',demo);app.get('/demo',demo);
+  app.get('/health',(_req,res)=>res.json({status:'alive',mode:'demo'}));
+  return app;
+}
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
-  const agent=new SlackAIAgent();
-  process.on('SIGINT',()=>agent.stop());
-  process.on('SIGTERM',()=>agent.stop());
-  agent.start().catch(()=>{logger.error('Startup failed; inspect configuration');process.exitCode=1;});
+  if(process.argv.includes('--demo')){
+    createDemoApp().listen(Number(process.env.PORT)||3000,'127.0.0.1',()=>logger.info('Synthetic demo listening on loopback'));
+  } else {
+    const agent=new SlackAIAgent();
+    const shutdown=()=>agent.stop().then(()=>{process.exitCode=0;}).catch(()=>{logger.error('Shutdown incomplete');process.exitCode=1;process.exit(1);});
+    process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);
+    agent.start().catch(()=>{logger.error('Startup failed; inspect configuration');process.exitCode=1;agent.stop().finally(()=>process.exit(1));});
+  }
 }
 export default SlackAIAgent;
