@@ -65,6 +65,11 @@ for (const envVar of requiredEnvVars) {
 
 }
 
+function safeFailureCode(error){
+ const code=String(error?.data?.error??error?.code??'unknown');
+ return /^[a-zA-Z0-9_]{1,60}$/.test(code)?code:'unknown';
+}
+
 export class SlackAIAgent {
   constructor() {
     validateEnvironment();
@@ -300,7 +305,7 @@ export class SlackAIAgent {
       }catch{return res.status(503).json({status:'not_ready'});}
       finally{clearTimeout(timeout);}
     });
-    this.app.get('/status',dashboardAuth(),(_req,res)=>res.json({ready:!!this.ready&&!this.stopping,mode:this.autonomousEnabled?'automatic_configured':'manual',queue:{waiting:Number(this.queue?.size)||0,running:Number(this.queue?.pending)||0,limit:this.maxQueue??100},metrics:this.metrics??{queued:0,completed:0,rejected:0,failed:0}}));
+    this.app.get('/status',dashboardAuth(),(_req,res)=>res.json({ready:!!this.ready&&!this.stopping,mode:this.readOnly?'production_read_only':this.autonomousEnabled?'automatic_configured':'manual',slackSocket:this.slackConnected===true,privateChannelVerified:this.privateChannelVerified===true,queue:{waiting:Number(this.queue?.size)||0,running:Number(this.queue?.pending)||0,limit:this.maxQueue??100},metrics:this.metrics??{queued:0,completed:0,rejected:0,failed:0}}));
 
     // Operator-triggered provider check. No arbitrary message, recipients or records.
     this.app.post('/ops/self-test',dashboardAuth(),async(req,res)=>{
@@ -487,16 +492,21 @@ export class SlackAIAgent {
   async start() {
     try {
       logger.info("Initializing database...");
-      // Verify the configured destination is actually private before enabling actions.
-      const channel = await this.webClient.conversations.info({ channel: process.env.SLACK_PRIVATE_CHANNEL_ID });
-      if (channel?.ok !== true || channel.channel?.is_private !== true || channel.channel?.is_member !== true || channel.channel?.is_ext_shared === true) throw new Error("Configured Slack operations channel must be private and the bot must belong to it");
-      if (this.readOnly) await this.pool.query({text:'SELECT 1 FROM member_analyses LIMIT 1',query_timeout:5000});
-      else await initDatabase();
-
-      // Start Slack socket connection first
-      await this.slackApp.start();
+      // Read-only release must serve the real dashboard even if Slack fails.
+      if (this.readOnly) {
+        try { await this.pool.query({text:'SELECT 1 FROM member_analyses LIMIT 1',query_timeout:5000}); }
+        catch(error){logger.error('Production database read failed: '+safeFailureCode(error));throw error;}
+      }
+      try {
+        const channel = await this.webClient.conversations.info({ channel: process.env.SLACK_PRIVATE_CHANNEL_ID });
+        this.privateChannelVerified=channel?.ok===true&&channel.channel?.is_private===true&&channel.channel?.is_member===true&&channel.channel?.is_ext_shared!==true;
+      } catch(error) {this.privateChannelVerified=false;logger.warn('Slack channel lookup: '+safeFailureCode(error));}
+      if(!this.privateChannelVerified&&!this.readOnly)throw new Error('Configured Slack operations channel must be private and bot must belong to it');
+      if(!this.privateChannelVerified)logger.warn('Slack operations channel not verified private; member writes remain disabled');
+      if (!this.readOnly) await initDatabase();
+      try{await this.slackApp.start();this.slackConnected=true;logger.info('Slack bot successfully started');}
+      catch(error){this.slackConnected=false;logger.warn('Slack socket not connected: '+safeFailureCode(error));if(!this.readOnly)throw error;}
       this.ready=true;
-      logger.info("Slack bot successfully started");
 
       this.cronTasks = [];
       if (!this.readOnly && process.env.DIGEST_ENABLED === 'true') this.cronTasks.push(cron.schedule('0 9 * * *', async () => {
