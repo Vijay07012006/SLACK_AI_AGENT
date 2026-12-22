@@ -2,12 +2,12 @@ import pg from 'pg';
 const { Pool } = pg;
 import dotenv from 'dotenv';
 import logger from './src/services/logger.js';
+import { databaseConfig } from './src/services/db-config.js';
 
 dotenv.config();
 
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URI,
-  ssl: process.env.DB_SSL_ENABLED === 'true' ? { rejectUnauthorized: false } : false,
+  ...databaseConfig(),
   max: 20,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
@@ -18,7 +18,7 @@ pool.on('connect', () => {
 });
 
 pool.on('error', (err) => {
-  logger.error(`Unexpected database error: ${err.message}`);
+  logger.error('Unexpected database error');
 });
 
 export async function initDatabase() {
@@ -69,9 +69,10 @@ export async function initDatabase() {
       ADD COLUMN IF NOT EXISTS auto_dm_sent BOOLEAN DEFAULT FALSE
     `);
 
+    await client.query(`ALTER TABLE member_analyses ADD COLUMN IF NOT EXISTS crm_sync_state VARCHAR(32), ADD COLUMN IF NOT EXISTS crm_synced_at TIMESTAMP, ADD COLUMN IF NOT EXISTS review_state VARCHAR(32), ADD COLUMN IF NOT EXISTS review_by VARCHAR(255), ADD COLUMN IF NOT EXISTS follow_up_notified_at TIMESTAMP, ADD COLUMN IF NOT EXISTS follow_up_claimed_at TIMESTAMP`);
     logger.info('Database schema initialized and migrated');
   } catch (error) {
-    logger.error(`Failed to initialize database: ${error.message}`);
+    logger.error('Failed to initialize database');
     throw error;
   } finally {
     client.release();
@@ -90,7 +91,7 @@ export async function getLastAnalysisTime(memberId) {
     }
     return null;
   } catch (error) {
-    logger.error(`Failed to get last analysis time: ${error.message}`);
+    logger.error('Failed to get last analysis time');
     throw error;
   } finally {
     client.release();
@@ -114,6 +115,9 @@ export async function saveMemberAnalysis(memberInfo, analysis, researchData) {
         insights = EXCLUDED.insights,
         recommendations = EXCLUDED.recommendations,
         research_data = EXCLUDED.research_data,
+        analyzed_at = CURRENT_TIMESTAMP,
+        sent_to_slack = FALSE,
+        sent_to_slack_at = NULL,
         updated_at = CURRENT_TIMESTAMP
       RETURNING id`,
       [
@@ -131,7 +135,7 @@ export async function saveMemberAnalysis(memberInfo, analysis, researchData) {
     logger.info(`Saved analysis to database with ID: ${result.rows[0].id}`);
     return result.rows[0].id;
   } catch (error) {
-    logger.error(`Failed to save analysis to database: ${error.message}`);
+    logger.error('Failed to save analysis to database');
     throw error;
   } finally {
     client.release();
@@ -150,7 +154,7 @@ export async function markAsSentToSlack(analysisId) {
       [analysisId]
     );
   } catch (error) {
-    logger.error(`Failed to mark as sent to Slack: ${error.message}`);
+    logger.error('Failed to mark as sent to Slack');
     throw error;
   } finally {
     client.release();
@@ -169,7 +173,7 @@ export async function getMemberById(memberId) {
     }
     return null;
   } catch (error) {
-    logger.error(`Failed to get member analysis by ID: ${error.message}`);
+    logger.error('Failed to get member analysis by ID');
     throw error;
   } finally {
     client.release();
@@ -186,7 +190,7 @@ export async function markAutomaticAction(analysisId, actionType, actionNote) {
       [actionType, actionNote, analysisId]
     );
   } catch (error) {
-    logger.error(`Failed to mark automatic action: ${error.message}`);
+    logger.error('Failed to mark automatic action');
     throw error;
   } finally {
     client.release();
@@ -202,7 +206,7 @@ export async function getAnalysisByMemberId(memberId) {
     );
     return result.rows[0] || null;
   } catch (error) {
-    logger.error(`Failed to get analysis by member ID: ${error.message}`);
+    logger.error('Failed to get analysis by member ID');
     throw error;
   } finally {
     client.release();
@@ -217,7 +221,7 @@ export async function markAutoDMSent(analysisId) {
       [analysisId]
     );
   } catch (error) {
-    logger.error(`Failed to mark auto DM sent: ${error.message}`);
+    logger.error('Failed to mark auto DM sent');
     throw error;
   } finally {
     client.release();
@@ -230,3 +234,22 @@ export async function closeDatabase() {
 }
 
 export default pool;
+export async function withMemberAnalysisLock(memberId, task) {
+  const client = await pool.connect();
+  let discard = false;
+  try {
+    await client.query('BEGIN');
+    const lock = await client.query('SELECT pg_try_advisory_xact_lock(hashtext($1)) AS locked',[memberId]);
+    const result = lock.rows[0]?.locked === true ? await task() : null;
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch { discard = true; }
+    throw error;
+  } finally { client.release(discard); }
+}
+export async function claimAutomaticAction(id,kind){const result=await pool.query("UPDATE member_analyses SET auto_action=$2,auto_action_note='Claimed; delivery pending reconciliation',auto_action_at=NOW() WHERE id=$1 AND auto_action IS NULL AND review_state IS DISTINCT FROM 'ignored'",[id,kind+'_pending']);return result.rowCount===1;}
+export async function getAnalysisById(id){const result=await pool.query('SELECT * FROM member_analyses WHERE id=$1',[id]);return result.rows[0]??null;}
+export async function claimCRMSync(id){const result=await pool.query("UPDATE member_analyses SET crm_sync_state='pending' WHERE id=$1 AND crm_sync_state IS NULL AND review_state IS DISTINCT FROM 'ignored'",[id]);return result.rowCount===1;}
+export async function markCRMSync(id,state){await pool.query("UPDATE member_analyses SET crm_sync_state=$2,crm_synced_at=CASE WHEN $2='sent' THEN NOW() ELSE crm_synced_at END WHERE id=$1",[id,state]);}
+export async function markReviewed(id,userId){await pool.query("UPDATE member_analyses SET review_state='ignored',review_by=$2 WHERE id=$1",[id,userId]);}

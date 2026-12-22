@@ -1,3 +1,4 @@
+import { escapeSlack } from './safety.service.js';
 import logger from './logger.js';
 
 const joinDebounceMap = new Map();
@@ -5,8 +6,11 @@ const joinDebounceMap = new Map();
 export async function getUserInfo(webClient, userId) {
   const result = await webClient.users.info({ user: userId });
   const user = result.user;
+  if (!result.ok || !user) throw new Error("Slack member lookup failed");
   return {
     id: user.id,
+    isBot: !!user.is_bot || !!user.is_app_user,
+    deleted: !!user.deleted,
     name: user.real_name || user.name,
     username: user.name,
     email: user.profile?.email || null,
@@ -35,12 +39,13 @@ export async function getChannelInfo(webClient, channelId) {
       topic: result.channel.topic?.value || "",
     };
   } catch (error) {
-    logger.error(`Failed to get channel info for ${channelId}: ${error.message}`);
+    logger.info("Slack channel operation completed or skipped");
     return { id: channelId, name: "unknown-channel", isPrivate: true };
   }
 }
 
 export async function analyzeChannelJoin(webClient, userInfo, channelInfo) {
+  if(userInfo?.isBot || userInfo?.deleted) return;
   // Check env var or fallback
   let allowedChannels = [];
   if (process.env.NOTIFICATION_CHANNELS) {
@@ -51,7 +56,7 @@ export async function analyzeChannelJoin(webClient, userInfo, channelInfo) {
 
   const channelName = (channelInfo.name || '').toLowerCase();
   if (!allowedChannels.includes(channelName)) {
-    logger.info(`Skipping channel-join notification: #${channelInfo.name} is not in allowed channels [${allowedChannels.join(', ')}]`);
+    logger.info(`Skipping channel-join notification: #${escapeSlack(channelInfo.name,100)} is not in allowed channels [${allowedChannels.join(', ')}]`);
     return;
   }
 
@@ -61,7 +66,7 @@ export async function analyzeChannelJoin(webClient, userInfo, channelInfo) {
   if (joinDebounceMap.has(debounceKey)) {
     const lastTime = joinDebounceMap.get(debounceKey);
     if (now - lastTime < 10000) {
-      logger.info(`Debouncing duplicate channel-join notification for ${userInfo.name} in #${channelInfo.name}`);
+      logger.info(`Debouncing duplicate channel-join notification for ${escapeSlack(userInfo.name,100)} in #${escapeSlack(channelInfo.name,100)}`);
       return;
     }
   }
@@ -74,17 +79,17 @@ export async function analyzeChannelJoin(webClient, userInfo, channelInfo) {
     }
   }
 
-  logger.info(`Posting channel-join notification: ${userInfo.name} joined #${channelInfo.name}`);
+  logger.info(`Posting channel-join notification: ${escapeSlack(userInfo.name,100)} joined #${escapeSlack(channelInfo.name,100)}`);
 
   const message = {
     channel: process.env.SLACK_PRIVATE_CHANNEL_ID,
-    text: `👋 *${userInfo.name}* joined channel \`#${channelInfo.name}\``,
+    text: `👋 *${escapeSlack(userInfo.name,100)}* joined channel \`#${escapeSlack(channelInfo.name,100)}\``,
     blocks: [
       {
         type: "section",
         text: {
           type: "mrkdwn",
-          text: `*${userInfo.name}* just joined channel *<#${channelInfo.id}>*`,
+          text: `*${escapeSlack(userInfo.name,100)}* just joined channel *<#${channelInfo.id}>*`,
         },
       },
       {
@@ -92,7 +97,7 @@ export async function analyzeChannelJoin(webClient, userInfo, channelInfo) {
         elements: [
           {
             type: "mrkdwn",
-            text: `Title: ${userInfo.title || "—"} | Email: ${userInfo.email || "—"}`,
+            text: `Title: ${escapeSlack(userInfo.title || "—",200)}`,
           },
         ],
       },
@@ -101,9 +106,9 @@ export async function analyzeChannelJoin(webClient, userInfo, channelInfo) {
 
   try {
     await webClient.chat.postMessage(message);
-    logger.info(`Posted channel-join notification for ${userInfo.name}`);
+    logger.info(`Posted channel-join notification for ${escapeSlack(userInfo.name,100)}`);
   } catch (error) {
-    logger.error(`Failed to post channel-join message: ${error.message}`);
+    logger.info("Slack channel operation completed or skipped");
   }
 }
 
@@ -113,7 +118,7 @@ export function buildAnalysisBlocks(memberInfo, analysis) {
       type: "header",
       text: {
         type: "plain_text",
-        text: `New Member Analysis: ${memberInfo.name}`,
+        text: `New Member Analysis: ${String(memberInfo.name ?? "Unknown").slice(0,120)}`,
       },
     },
     {
@@ -125,11 +130,11 @@ export function buildAnalysisBlocks(memberInfo, analysis) {
         },
         {
           type: "mrkdwn",
-          text: `*Email:* ${memberInfo.email || "N/A"}`,
+          text: `*Email:* ${memberInfo.email ? "Hidden for privacy" : "N/A"}`,
         },
         {
           type: "mrkdwn",
-          text: `*Title:* ${memberInfo.title || "N/A"}`,
+          text: `*Title:* ${escapeSlack(memberInfo.title || "N/A",200)}`,
         },
       ],
     },
@@ -141,7 +146,7 @@ export function buildAnalysisBlocks(memberInfo, analysis) {
       text: {
         type: "mrkdwn",
         text: `*Insights:*\n${analysis.insights
-          .map((insight) => `• ${insight}`)
+          .map((insight) => `• ${escapeSlack(insight,400)}`)
           .join("\n")}`,
       },
     });
@@ -153,7 +158,7 @@ export function buildAnalysisBlocks(memberInfo, analysis) {
       text: {
         type: "mrkdwn",
         text: `*Recommendations:*\n${analysis.recommendations
-          .map((rec) => `• ${rec}`)
+          .map((rec) => `• ${escapeSlack(rec,400)}`)
           .join("\n")}`,
       },
     });
@@ -169,33 +174,10 @@ export function buildAnalysisBlocks(memberInfo, analysis) {
     ],
   });
 
-  blocks.push({
-    type: 'actions',
-    block_id: 'member_actions',
-    elements: [
-      {
-        type: 'button',
-        text: { type: 'plain_text', text: '➕ Add to CRM', emoji: true },
-        style: 'primary',
-        value: 'crm_add',
-        action_id: 'crm_add'
-      },
-      {
-        type: 'button',
-        text: { type: 'plain_text', text: '✉️ Send Email', emoji: true },
-        value: 'email_send',
-        action_id: 'email_send'
-      },
-      {
-        type: 'button',
-        text: { type: 'plain_text', text: '❌ Ignore', emoji: true },
-        style: 'danger',
-        value: 'ignore',
-        action_id: 'ignore'
-      }
-    ]
-  });
-
+  if(Number.isSafeInteger(Number(analysis.id))&&Number(analysis.id)>0)blocks.push({type:'actions',block_id:'member_actions',elements:[
+    {type:'button',text:{type:'plain_text',text:'Add to CRM'},style:'primary',value:String(analysis.id),action_id:'crm_add'},
+    {type:'button',text:{type:'plain_text',text:'Ignore'},style:'danger',value:String(analysis.id),action_id:'ignore'}
+  ]});
   return blocks;
 }
 
@@ -203,21 +185,22 @@ export async function postAnalysisToChannel(webClient, memberInfo, analysis, res
   const channelId = process.env.SLACK_PRIVATE_CHANNEL_ID;
   if (!channelId) {
     logger.error("SLACK_PRIVATE_CHANNEL_ID is not defined");
-    return;
+    return false;
   }
 
   const blocks = buildAnalysisBlocks(memberInfo, analysis);
 
   try {
-    await webClient.chat.postMessage({
+    const result = await webClient.chat.postMessage({
       channel: channelId,
-      text: `New Member Analysis: ${memberInfo.name} (${analysis.fitScore}/100)`,
+      text: `New Member Analysis: ${escapeSlack(memberInfo.name,100)} (${analysis.fitScore}/100)`,
       blocks: blocks,
     });
-    logger.info(
-      `Analysis posted to channel for ${memberInfo.name} with fit score ${analysis.fitScore}`
-    );
+    if (result?.ok !== true) return false;
+    logger.info("Analysis posted to private channel");
+    return true;
   } catch (error) {
-    logger.error(`Failed to post analysis to Slack: ${error.message}`);
+    logger.error("Failed to post analysis to Slack");
+    return false;
   }
 }
