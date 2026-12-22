@@ -7,3 +7,5 @@ logs/
 .env.*
 !.env.example
 coverage/
+
+public-demo/

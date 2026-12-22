@@ -11,6 +11,8 @@ A Node.js/Express application using Slack Bolt, PostgreSQL, and Groq via LangCha
 
 All example names, scores and records in the demo are fictional. A real operations dashboard remains authenticated and its data is read-only.
 
+The **Workflow scenario lab** runs eight deterministic, illustrative outcomes in the browser: new member analysis, duplicate replay, invalid scoring, confirmed CRM, duplicate CRM, uncertain provider timeout and blocked retries. Reset clears session-only state. These examples are distinct from the actual integration tests and do not call external providers. Build a public static preview with `npm run build:demo`; only the generated `public-demo/` directory contains public fixture data. Never publish a private database-backed dashboard.
+
 ```mermaid
 flowchart LR
   S[Slack Socket Mode] --> G{Event opt-in / operator gate}
