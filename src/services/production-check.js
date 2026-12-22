@@ -17,14 +17,14 @@ export async function checkProduction(agent, env=process.env) {
   try {
     let destination;
     if(validMemberId(env.PRODUCTION_CHECK_USER_ID)&&parseIds(env.SLACK_OPERATOR_IDS).has(env.PRODUCTION_CHECK_USER_ID)){
-      const dm=await agent.webClient.conversations.open({users:env.PRODUCTION_CHECK_USER_ID});
-      if(dm?.ok===true&&typeof dm.channel?.id==='string'&&/^D[A-Z0-9]+$/.test(dm.channel.id))destination=dm.channel.id;
+      // Slack explicitly supports sending to the user's App Home via user ID.
+      destination=env.PRODUCTION_CHECK_USER_ID;
     } else if(checks.privateChannel==='verified')destination=env.SLACK_PRIVATE_CHANNEL_ID;
     if(destination){
       const result=await agent.webClient.chat.postMessage({channel:destination,text:`[PRODUCTION CHECK] Slack AI Agent | Database: ${checks.database}; AI: ${checks.groq}; Sheets read: ${checks.sheets}. No member or CRM record was created.`,unfurl_links:false,unfurl_media:false});
       checks.slack=result?.ok===true?'passed':'uncertain';
     }
-  } catch {checks.slack='uncertain';}
+  } catch(error) {checks.slack='uncertain';const code=String(error?.data?.error??error?.code??'unknown');if(/^[A-Za-z0-9_]{1,60}$/.test(code))checks.slackError=code;}
   if(env.RESEND_API_KEY&&env.ALERT_EMAIL_FROM&&env.ALERT_EMAIL_TO){
     checks.email='uncertain';
     try{

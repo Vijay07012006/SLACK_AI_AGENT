@@ -31,6 +31,10 @@ test('read-only production rollout blocks member analysis and has live controls 
 });
 
 test('production check sends only to specifically configured allowlisted owner DM when ops channel is public',async()=>{
- const {a,calls}=buildAgent();a.webClient.conversations.info=async()=>({ok:true,channel:{is_private:false,is_member:true}});a.webClient.conversations.open=async({users})=>{assert.equal(users,'UOWNER');return {ok:true,channel:{id:'DOWNER'}};};a.webClient.chat.postMessage=async({channel})=>{assert.equal(channel,'DOWNER');calls.push('ownerDM');return {ok:true};};
+ const {a,calls}=buildAgent();a.webClient.conversations.info=async()=>({ok:true,channel:{is_private:false,is_member:true}});a.webClient.conversations.open=async({users})=>{assert.equal(users,'UOWNER');return {ok:true,channel:{id:'DOWNER'}};};a.webClient.chat.postMessage=async({channel})=>{assert.equal(channel,'UOWNER');calls.push('ownerDM');return {ok:true};};
  const env={SLACK_OPERATOR_IDS:'UOWNER',PRODUCTION_CHECK_USER_ID:'UOWNER'};const checked=await checkProduction(a,env);assert.equal(checked.slack,'passed');assert.equal(checked.privateChannel,'not_verified');assert.equal(calls.filter(x=>x==='ownerDM').length,1);const denied=await checkProduction(a,{...env,SLACK_OPERATOR_IDS:'UOTHER'});assert.equal(denied.slack,'failed');assert.equal(calls.filter(x=>x==='ownerDM').length,1);
+});
+
+test('Groq client factory accepts upgraded model and supplies runnable contract without provider call',async()=>{
+ const {createGroqRunnable}=await import('../src/services/ai.service.js');const model=createGroqRunnable('dummy','openai/gpt-oss-120b');assert.equal(typeof model.invoke,'function');
 });

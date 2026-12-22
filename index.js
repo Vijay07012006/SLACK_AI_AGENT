@@ -6,7 +6,6 @@ import 'express-async-errors';
 import pkg from "@slack/bolt";
 const { App } = pkg;
 import { WebClient } from "@slack/web-api";
-import { ChatGroq } from "@langchain/groq";
 import express from "express";
 import dotenv from "dotenv";
 import PQueue from 'p-queue';
@@ -26,7 +25,7 @@ import pool, {
 
 import logger from "./src/services/logger.js";
 import { doBasicResearch } from "./src/services/research.service.js";
-import { analyzeWithAI } from "./src/services/ai.service.js";
+import { analyzeWithAI, createGroqRunnable } from "./src/services/ai.service.js";
 import {
   getUserInfo,
   getChannelInfo,
@@ -83,14 +82,9 @@ export class SlackAIAgent {
     this.webClient = new WebClient(process.env.SLACK_BOT_TOKEN,{timeout:10000,retryConfig:{retries:0},rejectRateLimitedCalls:true});
     
     // Configurable Groq Model
-    const modelName = process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
+    const modelName = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
     logger.info(`Initializing Groq chat client with model: ${modelName}`);
-    this.groq = new ChatGroq({
-      apiKey: process.env.GROQ_API_KEY,
-      model: modelName,
-      temperature: 0.3,
-      maxRetries: 1, timeout: 15000,
-    });
+    this.groq = createGroqRunnable(process.env.GROQ_API_KEY,modelName);
 
     // P-Queue for Slack Events (Bug 11)
     this.queue = new PQueue({ concurrency: 1 });
