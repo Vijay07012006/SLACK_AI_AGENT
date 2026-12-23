@@ -9,9 +9,9 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const source=path.join(root,'src/dashboard/assets');
 const target=path.join(root,'public-demo');
 await fs.mkdir(path.join(target,'dashboard-assets'),{recursive:true});
-const names=['dashboard.css','dashboard.js','sandbox.js'];
+const names=['dashboard.css','dashboard.js','sandbox.js','manrope-latin.woff2'];
 for(const name of names)await fs.copyFile(path.join(source,name),path.join(target,'dashboard-assets',name));
-const policy="default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+const policy="default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 const html=renderDashboard(demoDashboardView()).replace('<meta charset="utf-8">',`<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer">`);
 await fs.writeFile(path.join(target,'index.html'),html);
 console.log('Built public-demo from fictional fixtures; no provider calls');
@@ -19,9 +19,10 @@ console.log('Built public-demo from fictional fixtures; no provider calls');
 // Also supply a self-contained offline preview. This separate file has an inline
 // CSP for the fixed scripts/styles only, and is not the hosted output.
 let offline=renderDashboard(demoDashboardView());
-const css=await fs.readFile(path.join(source,'dashboard.css'),'utf8');
+const font=await fs.readFile(path.join(source,'manrope-latin.woff2'));
+const css=(await fs.readFile(path.join(source,'dashboard.css'),'utf8')).replace('./manrope-latin.woff2','data:font/woff2;base64,'+font.toString('base64'));
 const js=await fs.readFile(path.join(source,'dashboard.js'),'utf8');
 const sandbox=await fs.readFile(path.join(source,'sandbox.js'),'utf8');
 offline=offline.replace('<link rel="stylesheet" href="/dashboard-assets/dashboard.css">','<style>'+css+'</style>').replace('<script src="/dashboard-assets/dashboard.js" defer></script>','').replace('<script src="/dashboard-assets/sandbox.js" defer></script>','').replace('</body>','<script>'+js+'</script><script>'+sandbox+'</script></body>');
-offline=offline.replace('<meta charset="utf-8">',`<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy.replaceAll("'self'","'unsafe-inline'")}">`);
+offline=offline.replace('<meta charset="utf-8">',`<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy.replace("font-src 'self'","font-src data:").replaceAll("'self'","'unsafe-inline'")}">`);
 await fs.writeFile(path.join(root,'docs/demo.html'),offline);

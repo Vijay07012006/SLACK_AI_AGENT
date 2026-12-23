@@ -16,11 +16,11 @@ const statusLabel={ignored:'Ignored',review:'Awaiting review',pending:'CRM pendi
 const tone=s=>s>=81?'strong':s>=61?'steady':s>=41?'neutral':'quiet';
 
 export function dashboardHeaders(res,live=false,sessionAuthenticated=false){
-  res.set('Content-Security-Policy',`default-src 'none'; style-src 'self'; script-src 'self'; connect-src ${live?"'self'":"'none'"}; img-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action ${sessionAuthenticated===true?"'self'":"'none'"}`);
+  res.set('Content-Security-Policy',`default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src ${live?"'self'":"'none'"}; img-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action ${sessionAuthenticated===true?"'self'":"'none'"}`);
   res.set('X-Content-Type-Options','nosniff');res.set('Referrer-Policy',sessionAuthenticated===true?'same-origin':'no-referrer');res.set('Cache-Control','no-store');res.set('Pragma','no-cache');res.set('X-Frame-Options','DENY');res.set('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()');if(live||sessionAuthenticated===true){res.set('Strict-Transport-Security','max-age=31536000');res.set('X-Robots-Tag','noindex, nofollow');}return res;
 }
 export function registerDashboardAssets(app){
-  for(const [file,mime] of [['dashboard.css','text/css'],['dashboard.js','application/javascript'],['sandbox.js','application/javascript'],['passkeys.js','application/javascript']]){
+  for(const [file,mime] of [['dashboard.css','text/css'],['dashboard.js','application/javascript'],['sandbox.js','application/javascript'],['passkeys.js','application/javascript'],['manrope-latin.woff2','font/woff2']]){
     app.get('/dashboard-assets/'+file,(_req,res)=>{res.type(mime);res.set('X-Content-Type-Options','nosniff');res.sendFile(fileURLToPath(new URL('./assets/'+file,import.meta.url)),{maxAge:300000});});
   }
 }
