@@ -5,6 +5,7 @@ import { renderDashboard, renderViewerDashboard, demoDashboardView, dashboardHea
 import { verifyCRMWrite, runOperationsQA } from './src/services/operations-qa.js';
 import { answerOperationsQuestion, operationsQAResponse } from './src/services/operations-questions.js';
 import { answerProjectDocs, projectDocsResponse } from './src/services/project-docs.js';
+import { projectGuide, projectGuideResponse } from './src/services/project-guide.js';
 import { incidentTriage, incidentTriageResponse } from './src/services/incident-triage.js';
 import { releaseIntelligence, releaseIntelligenceResponse } from './src/services/release-intelligence.js';
 import { checkProduction } from './src/services/production-check.js';
@@ -164,6 +165,12 @@ export class SlackAIAgent {
           await say(releaseIntelligenceResponse(result));
           return;
         }
+        // Reviewed, pinned public project guide; never execute user text.
+        if (/^guide(?:\s|$)/i.test(text)) {
+          const result=await projectGuide(this,{userId:command.user_id,channelId:command.channel_id,question:text.slice(5).trim()});
+          await say(projectGuideResponse(result));
+          return;
+        }
         // Curated public project docs, distinct from private Slack-note retrieval.
         // Same existing authorization and scope; separate process-local cooldown.
         if (/^docs(?:\s|$)/i.test(text)) {
@@ -197,7 +204,7 @@ export class SlackAIAgent {
 
         // Operator access does not establish the data subject's consent.
         // No lookup (including historical records), inference, research or write.
-        await say("Member analysis is disabled pending a verified purpose-specific consent workflow. Use /analyze ask for operational notes or /analyze docs help for project documentation, or /analyze release for public CI evidence, or /analyze triage for recorded operational incident evidence.");
+        await say("Member analysis is disabled pending a verified purpose-specific consent workflow. Use /analyze ask for operational notes or /analyze docs help for project documentation, or /analyze guide help for reviewed project guidance, or /analyze release for public CI evidence, or /analyze triage for recorded operational incident evidence.");
 
       } catch (error) {
         logger.error('Error in /analyze command');
