@@ -88,6 +88,7 @@ Start from [.env.example](.env.example) and the [operations runbook](docs/operat
 | [AI contract evaluation](docs/agent-evaluation.md) | Reproducible offline suite and scoped summary history |
 | [Incident review ledger](docs/durable-incident-management.md) | Grouped recorded failures and manual lifecycle |
 | [Persistent observations](docs/persistent-observability.md) | Owner-controlled aggregate captures and historical trends |
+| [Connector capability catalog](docs/connector-catalog.md) | Read-only configuration and scoped historical evidence |
 | [Grounded project search](docs/grounded-project-search.md) | Pinned documentation retrieval and owner-only recorded evidence |
 | [Observability](docs/observability-incident-center.md) | Metrics and historical evidence semantics |
 | [Passkeys and sessions](docs/owner-passkeys.md) | Enrollment, revocation and recovery |
