@@ -415,6 +415,25 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
    await c.query('COMMIT');
   }finally{await c.query('ROLLBACK').catch(()=>{});await c.query('RESET ROLE').catch(()=>{});await c.query('REVOKE ALL ON public.workspace_observation_history FROM '+role).catch(()=>{});await c.query('REVOKE USAGE ON SCHEMA public FROM '+role).catch(()=>{});await c.query('DROP ROLE IF EXISTS '+role).catch(()=>{});c.release();}
  }
+ // Actual read-only connector catalog projection with scoped recorded evidence.
+ {
+  const {buildConnectorCatalog}=await import('../src/services/connector-catalog.js');
+  const {verifiedWorkspaceNamespace}=await import('../src/services/workspace-preferences.js');
+  const {createWorkflowStore}=await import('../src/services/workflow-engine.js');
+  const {createGithubReleaseStore}=await import('../src/services/github-release-events.js');
+  const meta=id=>({ok:true,channel:{id,is_private:true,is_member:true,is_shared:false,is_ext_shared:false,is_org_shared:false,is_im:false,is_mpim:false,is_archived:false}});
+  const channel='CCATALOGREAL',scope=verifiedWorkspaceNamespace(meta(channel),channel),other='CCATALOGOTHER',otherScope=verifiedWorkspaceNamespace(meta(other),other);
+  const env={SLACK_PRIVATE_CHANNEL_ID:channel,OPERATIONS_QA_ENABLED:'true'};
+  const runs=createWorkflowStore(p),id=randomUUID();await runs.propose(scope,{id,steps:['database'],dueAt:null});await runs.transition(scope,id,0,'approve');await runs.transition(scope,id,1,'confirm');const claim=await runs.claim(scope,id,2);assert.ok(await runs.settle(scope,claim,'passed'));
+  // Earlier fixture populated every receiver slot; expire one disposable row.
+  await p.query("UPDATE public.github_release_events SET updated_at=clock_timestamp()-INTERVAL '8 days' WHERE slot=500");
+  const release=createGithubReleaseStore(p);assert.equal(await release.record(scope,{deliveryId:randomUUID(),runId:887654321,attempt:1,sha:'2'.repeat(40),conclusion:'success',updatedAt:new Date().toISOString().slice(0,19)+'Z'}),'stored');
+  const agent={pool:p,ready:true,readOnly:false,privateChannelVerified:true,workspacePreferenceNamespace:scope};
+  const rows=await buildConnectorCatalog(agent,scope,env);assert.equal(rows.find(x=>x.id==='postgres').recordedEvidence,'recorded_success');assert.equal(rows.find(x=>x.id==='github_signed').recordedEvidence,'recorded_success');assert.doesNotMatch(JSON.stringify(rows),new RegExp(id+'|'+scope+'|887654321'));
+  assert.equal(await buildConnectorCatalog(agent,otherScope,env),null);
+  agent.workspacePreferenceNamespace=otherScope;const otherwise=await buildConnectorCatalog(agent,otherScope,{...env,SLACK_PRIVATE_CHANNEL_ID:other});
+  assert.equal(otherwise.find(x=>x.id==='postgres').recordedEvidence,'recorded_none');assert.equal(otherwise.find(x=>x.id==='github_signed').recordedEvidence,'recorded_none');
+ }
  // Dedicated display-preference namespace and ordinary-role RLS proof.
  {
   const {createWorkspacePreferenceStore,verifiedWorkspaceNamespace}=await import('../src/services/workspace-preferences.js');
