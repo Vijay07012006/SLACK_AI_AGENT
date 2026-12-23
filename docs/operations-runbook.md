@@ -40,6 +40,10 @@ The additive session tables require authorized migration when absent. A read-onl
 8. Verify the candidate public documentation command (`/analyze docs help` and a known topic) with the exact verified operator/channel and same existing flag, using fixed public source citations. Unknown/unsafe queries must abstain/refuse; no Slack history, external model, DB or action is involved. Live command evidence must be verified independently of fixtures. See [documentation lookup boundary](browser-session-security.md#public-project-documentation-lookup).
 9. Exercise the [synthetic queue worker](synthetic-worker.md) only against a separate, empty, literal-loopback test database with its disposable confirmation flag. It never runs as a deployed worker or calls external providers. No production queue jobs or new host are required.
 
+## Owner Security & Reliability Center
+
+The owner dashboard section is read-only. It displays the static enforced release boundary, status-only local configuration, already-recorded runtime observations, and the existing bounded diagnostic ledger. Configuration presence/validation is not provider proof. The latest finished claim can have failed or uncertain outcomes, and may precede a newer pending claim; a display-only 24-hour age indicator is not a monitoring schedule or retry instruction. No provider call, new data query, consent enrollment, resend, write or credential rotation is performed by the center. See [interpretation and manual next steps](security-reliability-center.md).
+
 ## Durable operator provider checks
 
 A database-backed rolling 24-hour maximum of 20 explicit operator checks (including uncertain/pending claims) is enforced before the five-minute cooldown. `PRODUCTION_CHECK_DAILY_LIMIT` can lower it from 0–20; invalid values fail closed. Each attempted provider records a bounded elapsed time in milliseconds in `durationsMs` alongside status-only audit outcomes. This is an app-level diagnostic budget, not an account-wide API usage or cost guarantee.

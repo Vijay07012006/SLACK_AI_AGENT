@@ -60,11 +60,12 @@ function fixture(response,fragment,{session=true,role='owner'}={}){
   let replacements=0,parsed=0;const destinations=[],requests=[];
   const ids=Object.fromEntries(['main','refresh-now','refresh-status','provider-check','check-results'].map(id=>[id,new Element(id)]));
   ids.main.dataset={...(session?{session:'true',dashboardRole:'owner'}:{}),live:'true'};
-  const current=new Element('current'),fresh=new Element('fresh');
+  const current=new Element('current'),fresh=new Element('fresh'),center=new Element('security-center');
   if(fragment==='event'){fresh.attributes=[{name:'onclick',value:'alert(1)',namespaceURI:null}];}
   if(fragment==='script'){const script=new Element('rogue');script.tagName='SCRIPT';fresh.querySelectorAll=()=>[script];}
   if(fragment==='svg'){fresh.namespaceURI='http://www.w3.org/2000/svg';}
-  const next={getElementById:id=>id==='main'?{dataset:{live:role==='viewer'?'false':'true',...(session?{session:'true',dashboardRole:role}:{})}}:null,querySelector:()=>fresh,querySelectorAll:()=>[]};
+  if(fragment==='center-event'){center.attributes=[{name:'onmouseenter',value:'alert(1)',namespaceURI:null}];}
+  const next={getElementById:id=>id==='main'?{dataset:{live:role==='viewer'?'false':'true',...(session?{session:'true',dashboardRole:role}:{})}}:null,querySelector:sel=>sel==='#security-center'?center:fresh,querySelectorAll:()=>[]};
   const listeners={};const document={hidden:false,addEventListener:(name,fn)=>{listeners[name]=fn;},getElementById:id=>ids[id],querySelectorAll:()=>[],querySelector:()=>current,importNode:node=>node};
   const location={origin:'https://fixture.invalid',replace:path=>destinations.push(path)};
   class DOMParser{parseFromString(){parsed++;return next;}}
@@ -76,7 +77,7 @@ test('authenticated refresh refuses off-origin redirects, non-HTML and incorrect
  for(const r of [response({redirected:true,url:'https://evil.invalid/'}),response({url:'https://fixture.invalid/login'}),response({headers:{get:()=> 'application/json'}})]){
   const f=fixture(r);await f.ids['refresh-now'].fire('click');assert.equal(f.parsed,0);assert.equal(f.replacements,0);assert.deepEqual(f.destinations,['/dashboard']);assert.equal(f.ids.main.hidden,true);
  }
- const f=fixture(response());await f.ids['refresh-now'].fire('click');assert.equal(f.parsed,1);assert.equal(f.replacements,5);assert.equal(f.requests[0].options.redirect,'manual');assert.equal(f.requests[0].options.credentials,'same-origin');
+ const f=fixture(response());await f.ids['refresh-now'].fire('click');assert.equal(f.parsed,1);assert.equal(f.replacements,6);assert.equal(f.requests[0].options.redirect,'manual');assert.equal(f.requests[0].options.credentials,'same-origin');
 });
 test('cookie session expiry hides private view and navigates only to fixed local sign-in; never parses a redirect',async()=>{
  for(const r of [response({status:401,ok:false}),response({status:0,type:'opaqueredirect',ok:false}),response({status:302,ok:false,url:'https://evil.invalid/'})]){
@@ -85,7 +86,7 @@ test('cookie session expiry hides private view and navigates only to fixed local
  }
 });
 test('refresh rejects an event attribute, nested script or foreign namespace before replacing any fragment',async()=>{
- for(const fragment of ['event','script','svg']){
+ for(const fragment of ['event','script','svg','center-event']){
   const f=fixture(response(),fragment);await f.ids['refresh-now'].fire('click');assert.equal(f.parsed,1);assert.equal(f.replacements,0);assert.equal(f.ids.main.hidden,true);assert.deepEqual(f.destinations,['/dashboard']);
  }
 });

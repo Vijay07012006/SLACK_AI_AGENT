@@ -1,0 +1,23 @@
+# Owner Security & Reliability Center
+
+The authenticated owner dashboard includes a read-only Security & Reliability Center. It combines the release's enforced member-data boundary with locally projected configuration indicators and already-recorded diagnostics. It is not a new integration, a provider monitor, a vulnerability scan, a consent registry, a production availability promise, or a way to run or resend checks.
+
+## How to use the center
+
+1. Open the existing protected dashboard with the authorized owner session. The **Security center** link jumps to the section; no new credential, environment flag, service or paid resource is required.
+2. Review the enforced boundaries first. Real-member lookup, analysis, CRM writes, outreach, reminders and digests remain denied regardless of an operator role or historical flags. The optional viewer role sees aggregate count only, never this section.
+3. Check configuration readiness. A configured item means local settings pass the specified presence/format checks, or the existing Sheets client initialized. It does not prove a provider accepted credentials, has the required permissions, is available, or delivered anything. Optional disabled/unconfigured services need not be enabled. Review settings only in trusted provider or hosting configuration.
+4. Review last-known runtime observations. A recorded dashboard database read means the *existing* read-only dashboard transaction completed. Slack socket and private-channel indicators are in-memory startup observations, not fresh provider probes. The readiness flag is an app report rather than an availability guarantee.
+5. Review the bounded diagnostic ledger summary. It uses the same latest 20 integration-check claims already queried by the owner dashboard. The newest claim may be pending or need review even when an older finished claim exists. The most recent finished outcome is distinguished from the newest claim, and evidence older than 24 hours is marked stale for display only. A finished claim can contain failure, unconfigured, unreported or uncertain results. Mail/Slack API acceptance never confirms the intended recipient saw a message.
+
+The 24-hour age threshold is not a service-level commitment, automation trigger, guarantee of health, or a reason to retry a potentially delivered request. The dashboard deliberately does not infer the remaining budget from this bounded history. The existing per-app budget is at most 20 claims in a rolling 24-hour period; the independent durable claim cooldown is five minutes. Neither is an account-wide provider quota or infrastructure-cost guarantee.
+
+## Implementation and privacy
+
+The owner route derives a closed enum-only status object after authorization and the existing read-only transaction. Configuration values, token lengths, hosts, identifiers, recipients, raw errors and request bodies are never included. The public demo and viewer route do not compute or render the center. No schema migration, new data query, provider call, write path, send, action button or CSP relaxation was added. The existing safe dashboard refresh replaces only its fixed, inert HTML fragment; role revalidation or provider/session unavailability still hides stale owner evidence.
+
+In read-only/legacy rollout mode, or when diagnostic history is unavailable, the center shows unavailable/unknown instead of suggesting an integration passed. No recovery or remediation is automatically executed.
+
+## Verification boundary
+
+The preceding merged PR #12 baseline is commit `04bc4bcbf16f78c44382a3f39b5b5e4b6e02099c`, with 188 offline regression tests and [four successful CI jobs](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51298094316). On that baseline, HTTPS liveness, readiness and login returned 200, unauthenticated browser dashboard navigation returned 303 to sign-in, and unauthenticated dashboard/status API returned 401 without minting cookies. Production was confirmed deployed at that revision, but a new actual owner login/provider receipt was not established. This new feature is a separate candidate; 193 local offline regression tests passed. Exact integrated CI and deployment must still be checked before release. Tests cover closed status projection, adversarial configuration/payload values, expired or missing evidence, viewer denial and the actual owner route's unchanged database query count. Fake provider adapters reject any unexpected call. Do not claim a live authenticated owner session, current provider status or a new production receipt based on these fixtures. Production deployment and the actual owner-browser presentation remain separate verification gates.
