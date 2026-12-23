@@ -45,6 +45,10 @@ test('cooldown, durable denied claim, auth failure, uncertain delivery, malforme
   [async()=>({status:401,ok:false}),/Permission denied/,'danger'],
   [async()=>({status:503,ok:false}),/not ready/,'caution'],
   [async()=>({status:200,ok:true,json:async()=>({checks:skipped})}),/durable claim/,'caution'],
+  [async()=>({status:200,ok:true,json:async()=>({checks:{...skipped,skipReason:'cooldown'}})}),/at least five minutes/,'caution'],
+  [async()=>({status:200,ok:true,json:async()=>({checks:{...skipped,skipReason:'daily_budget'}})}),/rolling 24-hour window clears/,'caution'],
+  [async()=>({status:200,ok:true,json:async()=>({checks:{...skipped,database:'failed',skipReason:'claim_unavailable'}})}),/could not acquire a database claim/,'caution'],
+
   [async()=>({status:200,ok:true,json:async()=>({checks:{...skipped,database:'failed'}})}),/could not acquire/,'caution'],
   [async()=>({status:200,ok:true,json:async()=>({checks:{...complete,slack:'uncertain'}})}),/uncertain or unreported/,'caution'],
   [async()=>({status:200,ok:true,json:async()=>({checks:{...complete,groq:'failed'}})}),/integrations failed/,'danger'],

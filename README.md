@@ -12,7 +12,7 @@ Open the public demo, filter and sort the fictional member records, then run the
 
 - Slack Bolt Socket Mode, gated events and private `/analyze` commands for allowlisted operators.
 - LangChain + Groq GPT-OSS 120B, bounded inference, strict structured-output validation and no member name/email sent to the model.
-- PostgreSQL persistence, advisory locks, duplicate prevention, transaction-based migration and durable action claims.
+- PostgreSQL persistence, advisory locks, duplicate prevention, transaction-based migration and durable action claims. A synthetic-only [durable queue foundation](docs/durable-queue.md) provides idempotency, bounded leases and fencing; no live worker registered.
 - Authenticated responsive dashboard with live 30-second refresh, interactive filters, sorting, risk/CRM state, production QA evidence, and a separate latest provider-check panel and bounded read-only integration history.
 - Accessible integration-check confirmation, state-specific result cards, structured Slack Block Kit reports, and responsive HTML/plain-text email notifications.
 - Operator-reviewed Google Sheets CRM, RAW values, explicit delivery tracking and uncertain-result reconciliation rather than blind retry.
@@ -44,7 +44,7 @@ flowchart LR
 
 | Capability | Evidence |
 | --- | --- |
-| Automated regression tests | 157 local regression tests passed (101 deterministic safety fixtures; not a model-accuracy benchmark); CI gates and isolated PostgreSQL integration are tracked in GitHub Actions |
+| Automated regression tests | 161 local regression tests passed (101 deterministic safety fixtures; not a model-accuracy benchmark); CI gates and isolated PostgreSQL integration are tracked in GitHub Actions |
 | PostgreSQL integration | Real disposable PostgreSQL migrations, concurrency and durable claims |
 | Production database | Verified backup snapshot, additive six-column migration, original rows preserved |
 | Live Groq, PostgreSQL, Slack | Real model inference, secure database read, verified owner DM in Slack history |
@@ -80,6 +80,7 @@ See [operations runbook](docs/operations-runbook.md) for configuration, safe rol
 
 ## Roadmap
 
+[Local synthetic performance baseline](docs/performance-baseline.md) measures renderer-only latency, not production response time.
 See [proposed consent and data governance](docs/data-governance.md) and the [Slack scope diagnostic](docs/slack-scope-check.md). Governance is pending approval and implementation; the diagnostic does not enable history access.
 
 Read the [zero-cost engineering roadmap](docs/roadmap.md) for staged architecture, measurable release gates, safety constraints and provider limits.
@@ -91,5 +92,5 @@ Read the [zero-cost engineering roadmap](docs/roadmap.md) for staged architectur
 
 Developed by **Vijay Kumar** · [GitHub](https://github.com/Vijay07012006)
 
-### Private operational note lookup (optional, disabled by default)
-Use `/analyze ask ...` to retrieve bounded, tagged operational notes from the verified private operations channel. Returns exact source-quoted evidence, not AI-generated claims; no profile analysis, external model calls or records are written. [Setup, scopes, safety and verification](docs/operations-qa.md).
+### Private operational note lookup (optional, default off in configuration)
+Use `/analyze ask ...` to retrieve bounded, tagged operational notes from the verified private operations channel. Returns exact source-quoted evidence, not AI-generated claims; no profile analysis, external model calls or records are written. Controlled live positive and unsupported-query tests passed on 23 Dec 2026; production remains limited to the verified operator and private operations channel. [Setup, scopes, safety and verification](docs/operations-qa.md).
