@@ -2,7 +2,7 @@
 
 **Secure community intelligence and operator-reviewed CRM.** A self-developed Node.js application that turns authorized Slack events and operator requests into structured AI recommendations, tracks review and CRM outcomes in PostgreSQL, and provides a private operations dashboard. Scores are suggestions for human review, not verified facts about people.
 
-[Public interactive demo](https://slack-ai-operations-demo.onrender.com/) · [Engineering checks](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions) · [Operations runbook](docs/operations-runbook.md) · [Staging checklist](docs/staging-checklist.md)
+[Public interactive demo](https://slack-ai-operations-demo.onrender.com/) · [Engineering checks](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions) · [Operations runbook](docs/operations-runbook.md) · [Verification evidence](docs/verification.md) · [Staging checklist](docs/staging-checklist.md)
 
 ## Try it in 60 seconds
 
@@ -43,12 +43,12 @@ flowchart LR
 
 | Capability | Evidence |
 | --- | --- |
-| Automated regression tests | 34 local tests, including security, QA and interactive dashboard |
+| Automated regression tests | 34 local tests and GitHub Actions passed, including security, QA and interactive dashboard |
 | PostgreSQL integration | Real disposable PostgreSQL migrations, concurrency and durable claims |
 | Production database | Verified backup snapshot, additive six-column migration, original rows preserved |
 | Live Groq, PostgreSQL, Slack | Real model inference, secure database read, verified owner DM in Slack history |
-| Google Sheets | Real metadata read verified; separate synthetic write/readback check available |
-| Operations channel | Verified private workspace channel with owner and installed application |
+| Google Sheets | Real metadata read plus dedicated synthetic tab write/readback passed |
+| Operations channel | Verified private workspace channel and actual QA message delivery |
 | Manual production mode | Running after validated private channel and database migration; automation off |
 | Email | Optional HTTPS integration implemented; verified sender and API key required |
 
