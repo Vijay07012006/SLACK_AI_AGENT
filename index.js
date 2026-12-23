@@ -1,5 +1,6 @@
 import { renderDashboard, demoDashboardView, dashboardHeaders, registerDashboardAssets } from './src/dashboard/render.js';
 import { verifyCRMWrite, runOperationsQA } from './src/services/operations-qa.js';
+import { answerOperationsQuestion, operationsQAResponse } from './src/services/operations-questions.js';
 import { checkProduction } from './src/services/production-check.js';
 import { pathToFileURL } from 'node:url';
 import { escapeHTML, escapeSlack, validMemberId, isOperator, isAllowedDM, getThresholds, dashboardAuth, parseTrialUrl } from './src/services/safety.service.js';
@@ -199,6 +200,21 @@ export class SlackAIAgent {
       if (this.stopping || !isOperator(command.user_id, command.channel_id)) { await say("Not authorized to analyze members."); return; }
       try {
         const text = (command.text || "").trim();
+        // Explicit operational evidence lookup; no member writes, model call or broadcast.
+        if (/^ask(?:\s|$)/i.test(text)) {
+          if (process.env.OPERATIONS_QA_ENABLED !== 'true') { await say(operationsQAResponse({status:'denied'})); return; }
+          if (!this.ready || this.stopping) { await say(operationsQAResponse({status:'unavailable'})); return; }
+          if (this.operationsQAInFlight || Date.now()-(this.lastOperationsQAAt??0)<60000) {
+            await say("Operational Q&A cooldown: try again in one minute."); return;
+          }
+          this.operationsQAInFlight=true; this.lastOperationsQAAt=Date.now();
+          try {
+            const result=await answerOperationsQuestion(this.webClient,{userId:command.user_id,channelId:command.channel_id,question:text.slice(3).trim()});
+            await say(operationsQAResponse(result));
+          } finally { this.operationsQAInFlight=false; }
+          return;
+        }
+
         if (this.readOnly) { await say("Read-only production rollout: member writes are disabled. Use the private dashboard integration check."); return; }
         const match = text.match(/^<@([UW][A-Z0-9]+)(?:\|[^>]+)?>$/) || text.match(/^@?([UW][A-Z0-9]+)$/);
         const userId = match?.[1];
@@ -381,7 +397,7 @@ export class SlackAIAgent {
         const distValues = Object.values(distBuckets);
 
         const legacy=await client.query('SELECT COUNT(*) AS count FROM member_analyses WHERE member_id IS NULL');
-        const qa=!this.readOnly&&this.ready?(await client.query('SELECT started_at,finished_at,results FROM operations_qa_runs ORDER BY started_at DESC LIMIT 1')).rows[0]:null;
+        const qa=!this.readOnly&&this.ready?(await client.query("SELECT started_at,finished_at,results FROM operations_qa_runs WHERE run_id NOT LIKE 'integration-check-%' ORDER BY started_at DESC LIMIT 1")).rows[0]:null;
         await client.query('COMMIT');
         dashboardHeaders(res,true).send(renderDashboard({totalCount,avgScore,highFitCount,todayCount,threshold:this.thresholds.dm,lastUpdated,trendLabels,trendValues,distLabels,distValues,recent:recent.rows,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,legacyCount:Number(legacy.rows[0]?.count)||0,qa,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected}));
       } catch (error) {

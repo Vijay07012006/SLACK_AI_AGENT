@@ -4,19 +4,51 @@ import express from 'express';
 import { SlackAIAgent } from '../index.js';
 import { checkProduction } from '../src/services/production-check.js';
 import {renderDashboard} from '../src/dashboard/render.js';
-const buildAgent=()=>{
+const ledger=()=>({claimed:false,locked:false,runId:null,stored:null,failCommit:false,failFinish:false});
+const buildAgent=(state=ledger())=>{
  const a=Object.create(SlackAIAgent.prototype), calls=[];
  a.ready=true;a.readOnly=true;a.app=express();a.thresholds={dm:85,sales:60};
- a.pool={query:async q=>{assert.equal(q.text,'SELECT 1');calls.push('db');}};
+ a.pool={
+  connect:async()=>{
+   let ownsLock=false,inserted=false;
+   return {
+    query:async(q,args)=>{
+     if(q==='BEGIN'||q.startsWith('SET LOCAL'))return {rows:[]};
+     if(q.includes('pg_try_advisory_xact_lock')){
+      if(state.locked)return {rows:[{locked:false}]};
+      state.locked=true;ownsLock=true;return {rows:[{locked:true}]};
+     }
+     if(q.startsWith('SELECT 1 FROM operations_qa_runs'))return {rows:state.claimed?[{}]:[],rowCount:state.claimed?1:0};
+     if(q.startsWith('INSERT INTO operations_qa_runs')){
+      state.runId=args[0];inserted=true;return {rows:[{run_id:state.runId}],rowCount:1};
+     }
+     if(q==='COMMIT'){
+      if(inserted)state.claimed=true;
+      if(state.failCommit)throw Error('lost commit acknowledgement');
+      return {rows:[]};
+     }
+     if(q==='ROLLBACK')return {rows:[]};
+     assert.fail('Unexpected SQL: '+q);
+    },
+    release(){if(ownsLock)state.locked=false;}
+   };
+  },
+  query:async q=>{
+   if(q.text==='SELECT 1'){calls.push('db');return {rows:[]};}
+   assert.match(q.text,/UPDATE operations_qa_runs/);
+   if(state.failFinish)throw Error('final update lost');
+   assert.equal(q.values[0],state.runId);state.stored=JSON.parse(q.values[1]);return {rowCount:1};
+  }
+ };
  a.dependencies={analyzeWithAI:async(_model,member)=>{assert.equal(member.title,'Synthetic QA engineer');calls.push('ai');},saveMemberAnalysis:async()=>assert.fail('Unexpected write')};
  a.sheetsAuth={};a.verifySheet=async()=>calls.push('sheets');
  a.webClient={conversations:{info:async()=>({ok:true,channel:{is_private:true,is_member:true}})},chat:{postMessage:async p=>{assert.match(p.text,/PRODUCTION CHECK/);assert.match(p.text,/No member or CRM record was created/);calls.push('slack');return {ok:true};}}};
- return {a,calls};
+ return {a,calls,state};
 };
 test('provider check uses fixed synthetic input, DB read, Sheet metadata, one private Slack message',async()=>{
  const {a,calls}=buildAgent();const result=await checkProduction(a,{GOOGLE_SHEET_ID:'DUMMY',SLACK_PRIVATE_CHANNEL_ID:'CDUMMY'});
  assert.deepEqual(result,{database:'passed',slack:'passed',groq:'passed',sheets:'passed',email:'not_configured',privateChannel:'verified'});assert.deepEqual(calls,['db','ai','sheets','slack']);
- a.webClient.conversations.info=async()=>({ok:true,channel:{is_private:false,is_member:true}});assert.equal((await checkProduction(a,{})).slack,'failed');assert.equal(calls.filter(x=>x==='slack').length,1);
+ const blocked=buildAgent();blocked.a.webClient.conversations.info=async()=>({ok:true,channel:{is_private:false,is_member:true}});assert.equal((await checkProduction(blocked.a,{})).slack,'failed');assert.equal(blocked.calls.filter(x=>x==='slack').length,0);
 });
 test('production check endpoint needs auth and explicit request header; rate cap prevents repeats',async()=>{
  const {a,calls}=buildAgent();const token='x'.repeat(32),old=process.env.DASHBOARD_TOKEN,oldChannel=process.env.SLACK_PRIVATE_CHANNEL_ID;process.env.DASHBOARD_TOKEN=token;process.env.SLACK_PRIVATE_CHANNEL_ID='CDUMMY';a.setupExpress();const server=a.app.listen(0,'127.0.0.1');
@@ -32,9 +64,45 @@ test('read-only production rollout blocks member analysis and has live controls 
 
 test('production check sends only to specifically configured allowlisted owner DM when ops channel is public',async()=>{
  const {a,calls}=buildAgent();a.webClient.conversations.info=async()=>({ok:true,channel:{is_private:false,is_member:true}});a.webClient.conversations.open=async({users})=>{assert.equal(users,'UOWNER');return {ok:true,channel:{id:'DOWNER'}};};a.webClient.chat.postMessage=async({channel})=>{assert.equal(channel,'UOWNER');calls.push('ownerDM');return {ok:true};};
- const env={SLACK_OPERATOR_IDS:'UOWNER',PRODUCTION_CHECK_USER_ID:'UOWNER'};const checked=await checkProduction(a,env);assert.equal(checked.slack,'passed');assert.equal(checked.privateChannel,'not_verified');assert.equal(calls.filter(x=>x==='ownerDM').length,1);const denied=await checkProduction(a,{...env,SLACK_OPERATOR_IDS:'UOTHER'});assert.equal(denied.slack,'failed');assert.equal(calls.filter(x=>x==='ownerDM').length,1);
+ const env={SLACK_OPERATOR_IDS:'UOWNER',PRODUCTION_CHECK_USER_ID:'UOWNER'};const checked=await checkProduction(a,env);assert.equal(checked.slack,'passed');assert.equal(checked.privateChannel,'not_verified');assert.equal(calls.filter(x=>x==='ownerDM').length,1);const blocked=buildAgent();blocked.a.webClient.conversations.info=a.webClient.conversations.info;const denied=await checkProduction(blocked.a,{...env,SLACK_OPERATOR_IDS:'UOTHER'});assert.equal(denied.slack,'failed');assert.equal(blocked.calls.filter(x=>x==='slack').length,0);
 });
 
 test('Groq client factory accepts upgraded model and supplies runnable contract without provider call',async()=>{
  const {createGroqRunnable}=await import('../src/services/ai.service.js');const model=createGroqRunnable('dummy','openai/gpt-oss-120b');assert.equal(typeof model.invoke,'function');
+});
+
+
+test('durable claim blocks overlapping workers, process restart, and ambiguous result update without repeating email or Slack',async()=>{
+ const state=ledger();state.failFinish=true;
+ const first=buildAgent(state),second=buildAgent(state),restart=buildAgent(state);
+ let emails=0;const originalFetch=globalThis.fetch;
+ const env={GOOGLE_SHEET_ID:'DUMMY',SLACK_PRIVATE_CHANNEL_ID:'CDUMMY',RESEND_API_KEY:'fake_key',ALERT_EMAIL_FROM:'test@example.invalid',ALERT_EMAIL_TO:'owner@example.invalid'};
+ globalThis.fetch=async(url,config)=>{
+  assert.equal(url,'https://api.resend.com/emails');
+  assert.match(config.headers['Idempotency-Key'],/^integration-check-[0-9a-f-]{36}$/);
+  assert.equal(config.headers['Idempotency-Key'],state.runId);
+  emails++;
+  return {ok:true,json:async()=>({id:'private-provider-id'})};
+ };
+ try{
+  const results=await Promise.all([checkProduction(first.a,env),checkProduction(second.a,env)]);
+  assert.equal(results.filter(r=>r.slack==='passed').length,1);
+  assert.equal(results.filter(r=>r.slack==='not_attempted').length,1);
+  assert.equal(results.filter(r=>r.email==='accepted').length,1);
+  assert.equal((await checkProduction(restart.a,env)).email,'not_attempted');
+  assert.equal(emails,1);assert.equal([...first.calls,...second.calls,...restart.calls].filter(x=>x==='slack').length,1);
+  assert.equal(state.stored,null);
+ }finally{globalThis.fetch=originalFetch;}
+});
+
+test('claim or commit ambiguity fails closed and stores no secret or provider identifier',async()=>{
+ const state=ledger();state.failCommit=true;const {a,calls}=buildAgent(state);
+ assert.equal((await checkProduction(a,{})).slack,'not_attempted');assert.deepEqual(calls,[]);
+ assert.equal((await checkProduction(buildAgent(state).a,{})).groq,'not_attempted');
+ const next=buildAgent();next.a.webClient.chat.postMessage=async()=>{throw {data:{error:'PRIVATE_SECRET_VALUE'}}};
+ const env={SLACK_PRIVATE_CHANNEL_ID:'CDUMMY'};
+ const result=await checkProduction(next.a,env);
+ assert.equal(result.slack,'uncertain');assert.equal(result.slackError,undefined);
+ assert.equal(JSON.stringify(next.state.stored).includes('PRIVATE_SECRET_VALUE'),false);
+ assert.equal(next.state.stored.slack,'uncertain');
 });

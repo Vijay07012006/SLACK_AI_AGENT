@@ -19,6 +19,26 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  const server=legacyAgent.app.listen(0,'127.0.0.1');
  try{await new Promise(r=>server.once('listening',r));const response=await fetch('http://127.0.0.1:'+server.address().port+'/dashboard',{headers:{authorization:'Bearer '+process.env.DASHBOARD_TOKEN}});assert.equal(response.status,200);assert.match(await response.text(),/Synthetic legacy/);assert.equal((await p.query("SELECT COUNT(*) AS count FROM information_schema.columns WHERE table_name='member_analyses' AND column_name='crm_sync_state'")).rows[0].count,'0');}finally{await new Promise(r=>server.close(r));delete process.env.DASHBOARD_TOKEN;}
  await Promise.all([db.initDatabase(),db.initDatabase()]);
+ // Exercise the real transaction-scoped advisory lock across multiple DB clients.
+ // All external providers are explicitly stubbed/disabled; this never sends mail.
+ const {checkProduction}=await import('../src/services/production-check.js');
+ let qaPosts=0;
+ const qaAgent=()=>({pool:p,dependencies:{analyzeWithAI:async()=>({fitScore:0})},webClient:{
+  conversations:{info:async()=>({ok:true,channel:{is_private:true,is_member:true,is_ext_shared:false}})},
+  chat:{postMessage:async({channel})=>{assert.equal(channel,'CDUMMY');qaPosts++;return {ok:true};}}
+ }});
+ const qaEnv={SLACK_PRIVATE_CHANNEL_ID:'CDUMMY'};
+ const concurrent=await Promise.all(Array.from({length:12},()=>checkProduction(qaAgent(),qaEnv)));
+ assert.equal(concurrent.filter(r=>r.slack==='passed').length,1);
+ assert.equal(concurrent.filter(r=>r.slack==='not_attempted').length,11);
+ assert.equal(qaPosts,1);
+ assert.equal((await checkProduction(qaAgent(),qaEnv)).slack,'not_attempted');
+ const qaRows=await p.query("SELECT run_id,finished_at,results FROM operations_qa_runs WHERE run_id LIKE 'integration-check-%'");
+ assert.equal(qaRows.rowCount,1);
+ assert.match(qaRows.rows[0].run_id,/^integration-check-[0-9a-f-]{36}$/);
+ assert.ok(qaRows.rows[0].finished_at);
+ assert.deepEqual(qaRows.rows[0].results,{database:'passed',slack:'passed',groq:'passed',sheets:'not_configured',email:'not_configured',privateChannel:'verified'});
+
  const old=await db.getMemberById('ULEGACY');assert.equal(old.fit_score,12);for(const k of ['auto_action','crm_sync_state','review_state','follow_up_claimed_at','follow_up_notified_at'])assert.ok(k in old,k);
  const member={id:'USYNTHETIC',name:'Synthetic member',email:'not-real@example.invalid',title:'QA'};
  const a={fitScore:0,insights:['test'],recommendations:['test']};

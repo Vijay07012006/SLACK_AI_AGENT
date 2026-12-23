@@ -18,7 +18,7 @@ export async function verifyCRMWrite(api,spreadsheetId){
  return {status:'passed',created};
 }
 export async function runOperationsQA(agent,runId,env=process.env){
- if(!/^[a-z0-9_-]{8,80}$/.test(runId??'')||agent.readOnly||!agent.privateChannelVerified)return {status:'denied'};
+ if(typeof runId!=='string'||!/^[a-z0-9_-]{8,80}$/.test(runId)||runId.startsWith('integration-check-')||agent.readOnly||!agent.privateChannelVerified)return {status:'denied'};
  const claim=await agent.pool.query({text:'INSERT INTO operations_qa_runs(run_id) VALUES($1) ON CONFLICT DO NOTHING RETURNING run_id',values:[runId],query_timeout:5000});
  if(claim.rowCount!==1)return {status:'already_claimed'};
  let crm='not_configured',slack='not_attempted',ai='failed';

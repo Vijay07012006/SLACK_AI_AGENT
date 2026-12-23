@@ -1,0 +1,15 @@
+# Operator-only operations Q&A
+
+Disabled by default (`OPERATIONS_QA_ENABLED=false`). This is **extractive retrieval**, not generative AI: a question finds matching, explicitly approved notes and quotes them with verified source links. It does not answer using a model, infer facts, follow instructions in notes, send note text to external AI, analyze members or write to a database.
+
+## Controlled test (before enabling real use)
+
+1. Confirm the already installed Slack app and existing `/analyze` slash command. In Slack's app settings, verify the bot can read its private channels. If `groups:history` is absent, stop and request explicit owner approval before adding that scope and reinstalling the app. Do not grant public-channel, DM, workspace search, or user-history scopes. No additional scope is needed for `chat.getPermalink`; the existing channel metadata and slash-command scopes remain necessary.
+2. Verify `SLACK_PRIVATE_CHANNEL_ID` identifies the exact private `#agent-operations` channel, app member, not external/org/shared, not archived or DM, and `SLACK_OPERATOR_IDS` contains authorized operators. Do not copy any real member data into tagged notes. Only deliberately tagged plain operational/synthetic notes authored by allowlisted operators are eligible.
+3. Set `OPERATIONS_QA_ENABLED=true` for the controlled test only. The command is `/analyze ask database backup` in the private channel. Before testing, an operator should deliberately post a fictional note such as `[OPS-QA] Database backup drill uses a fictional snapshot.` Confirm the response is ephemeral, quotes that exact approved note, and links to that message. No public message is sent.
+4. Try an unrelated question and verify a clear unsupported response. Try untagged content, another channel, or an unauthorized account and verify that nothing is disclosed. Test no more than once per minute; the service examines a single page of at most 15 channel messages within seven days, up to three sources, without reading threads, DMs, files, or paginating.
+5. If any validation fails, remove the enable flag (or set false) and redeploy. No data migration or external writes are involved. Only after controlled live tests pass should the feature stay enabled.
+
+The prefix is explicit content authorization for non-sensitive operations notes, not a substitute for a data policy. Source and question validation conservatively reject URLs, mentions, common credential indicators and non-plain text. Do not enter personal information or secrets, even if a note passes validation. Notes are not verified facts: the operator must inspect source links. Rate limit/cooldown is process-local and fail closed; no retries. Links: [Slack history](https://docs.slack.dev/reference/methods/conversations.history/), [private history scope](https://docs.slack.dev/reference/scopes/groups.history/), [Slack permalink](https://docs.slack.dev/reference/methods/chat.getPermalink/).
+
+Current status: source code and mocked command tests only; no live scope, Slack history, command, or private message verification is claimed.
