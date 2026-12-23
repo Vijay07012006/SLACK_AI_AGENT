@@ -37,3 +37,42 @@
  window.addEventListener('pageshow',event=>{if(event.persisted)clear();});
  submit.disabled=false;
 })();
+
+(() => {
+ const run=document.getElementById('evaluation-run'),refresh=document.getElementById('evaluation-refresh'),status=document.getElementById('evaluation-status'),history=document.getElementById('evaluation-history');
+ if(!run||!refresh||!status||!history)return;
+ const labels=['Retrieval hit@4','Unsupported abstention','Input screening','Scope isolation','Model-output contract'];
+ const keys=['relevance','abstention','denial','visibility','parser'];let busy=false,epoch=0;
+ const node=(tag,text,klass)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(klass)n.className=klass;return n;};
+ function draw(items){
+  history.replaceChildren();if(!Array.isArray(items))return;
+  for(const item of items.slice(0,10)){
+   if(!item||!/^contracts[.]v[0-9]{1,4}$/.test(item.version)||!/^([a-f0-9]{64})$/.test(item.datasetHash)||!/^([a-f0-9]{40})$/.test(item.catalogRevision)||!Array.isArray(item.categories)||item.categories.length!==5||typeof item.recordedAt!=='string'||!Number.isFinite(Date.parse(item.recordedAt)))continue;
+   if(!item.categories.every((c,i)=>c&&c.category===keys[i]&&Number.isInteger(c.total)&&c.total>0&&c.total<=100&&Number.isInteger(c.passed)&&c.passed>=0&&c.passed<=c.total))continue;
+   const card=node('article',undefined,'knowledge-result'),passed=item.categories.reduce((a,c)=>a+c.passed,0),total=item.categories.reduce((a,c)=>a+c.total,0);
+   card.append(node('span',item.version,'tag'),node('h3',passed+' / '+total+' fictional checks passed'),node('p',new Date(item.recordedAt).toLocaleString(),'muted'));
+   for(const [i,c] of item.categories.entries())card.append(node('p',labels[i]+': '+c.passed+' / '+c.total));
+   card.append(node('p','Dataset '+item.datasetHash.slice(0,12)+' · Catalog '+item.catalogRevision.slice(0,12),'muted'));history.append(card);
+  }
+ }
+ async function request(record=false){
+  if(busy)return;const request=++epoch;busy=true;run.disabled=refresh.disabled=true;
+  status.textContent=record?'Evaluating fixed fictional contracts…':'Loading recorded evaluation summaries…';
+  try{
+   if(record){
+    const r=await fetch('/knowledge/evaluations',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'content-type':'application/json','x-agent-workflow':'mutate'},body:JSON.stringify({action:'run'})});
+    if(request!==epoch)return;
+    if(!r.ok)throw Error('Unavailable');const result=await r.json();
+    if(!['recorded','cooldown'].includes(result.status))throw Error('Unavailable');
+    status.textContent=result.status==='recorded'?'Offline evaluation recorded. This is not live model accuracy.':'An evaluation was recorded within the last hour.';
+   }
+   const r=await fetch('/knowledge/evaluations',{credentials:'same-origin',cache:'no-store',headers:{'x-agent-workflow':'read'}});
+   if(request!==epoch)return;if(!r.ok)throw Error('Unavailable');const result=await r.json();if(request!==epoch)return;draw(result.history);
+   if(!record)status.textContent=history.childElementCount?'Recorded offline contract summaries. Not live model accuracy.':'No recorded evaluations. Run the offline suite to create a summary.';
+  }catch{if(request===epoch){history.replaceChildren();status.textContent='Evaluation history unavailable. No outcome inferred.';}}
+  finally{if(request===epoch){busy=false;run.disabled=refresh.disabled=false;}}
+ }
+ const clear=()=>{epoch++;busy=false;history.replaceChildren();run.disabled=refresh.disabled=false;status.textContent='Refresh history to see recorded summaries.';};
+ run.addEventListener('click',()=>request(true));refresh.addEventListener('click',()=>request());document.addEventListener('visibilitychange',()=>{if(document.hidden)clear();});window.addEventListener('pageshow',e=>{if(e.persisted)clear();});
+ run.disabled=refresh.disabled=false;
+})();

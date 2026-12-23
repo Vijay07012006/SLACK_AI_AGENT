@@ -1,3 +1,4 @@
+import {initEvaluationHistory} from './src/services/evaluation-history.js';
 import pg from 'pg';
 const { Pool } = pg;
 import dotenv from 'dotenv';
@@ -94,6 +95,7 @@ export async function initDatabase() {
     await initGithubReleaseEvents(client);
     await initWorkflowRuns(client);
     await initWorkflowTemplates(client);
+    await initEvaluationHistory(client);
     await client.query('COMMIT');
     logger.info('Database schema initialized and migrated');
   } catch (error) {
