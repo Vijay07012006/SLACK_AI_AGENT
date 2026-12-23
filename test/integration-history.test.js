@@ -37,7 +37,7 @@ test('private renderer exposes honest limit, history unavailable in legacy, and 
 });
 test('actual dashboard browser script filters audit rows and preserves selection on refresh, one dashboard fetch only',async()=>{
  const src=readFileSync(new URL('../src/dashboard/assets/dashboard.js',import.meta.url),'utf8');
- class Element{constructor(id,state){this.id=id;this.dataset=state?{historyState:state}:{};this.events={};this.hidden=false;this.value='all';this.textContent='';this.disabled=true;}addEventListener(n,f){this.events[n]=f;}fire(n){return this.events[n]?.();}focus(){}setAttribute(){}querySelectorAll(){return [];}insertBefore(){}}
+ class Element{constructor(id,state){this.id=id;this.nodeType=1;this.namespaceURI='http://www.w3.org/1999/xhtml';this.tagName='DIV';this.attributes=[];this.dataset=state?{historyState:state}:{};this.events={};this.hidden=false;this.value='all';this.textContent='';this.disabled=true;}addEventListener(n,f){this.events[n]=f;}fire(n){return this.events[n]?.();}focus(){}setAttribute(){}querySelectorAll(){return [];}insertBefore(){}}
  const ids={};for(const key of ['controls','member-rows','main','member-search','score-filter','status-filter','member-sort','reset-filter','empty-row','result-count','refresh-now','refresh-status','provider-check','check-results','history-filter','history-count'])ids[key]=new Element(key);
  ids.main.dataset={threshold:'85',live:'true'};ids['member-search'].value='';
  const old=[new Element('a','completed'),new Element('b','pending'),new Element('c','review')],next=[new Element('d','pending'),new Element('e','review')];
@@ -47,7 +47,7 @@ test('actual dashboard browser script filters audit rows and preserves selection
  const parserResult={getElementById(id){if(id==='main')return {dataset:{live:'true'}};if(id==='member-rows')return {querySelector(){return new Element('empty-row');},querySelectorAll(){return [];}};},querySelector(sel){return sel==='#audit-history-data'?history(next):new Element(sel);},querySelectorAll(){return [];}};
  class DOMParser{parseFromString(){return parserResult;}}
  const document={hidden:false,getElementById:id=>ids[id],querySelectorAll:()=>[],querySelector:sel=>current[sel],importNode:node=>node};
- let fetches=0;vm.runInNewContext(src,{document,DOMParser,Intl,Array,Number,Boolean,String,Object,AbortSignal,setInterval(){},fetch:async(path,options)=>{fetches++;assert.equal(path,'/dashboard');assert.equal(options.credentials,'same-origin');assert.equal(options.cache,'no-store');return {ok:true,text:async()=>''};}});
+ let fetches=0;vm.runInNewContext(src,{document,DOMParser,Intl,Array,Number,Boolean,String,Object,AbortSignal,location:{origin:'https://fixture.invalid'},setInterval(){},fetch:async(path,options)=>{fetches++;assert.equal(path,'/dashboard');assert.equal(options.credentials,'same-origin');assert.equal(options.cache,'no-store');return {ok:true,status:200,redirected:false,url:'https://fixture.invalid/dashboard',headers:{get:()=> 'text/html; charset=utf-8'},text:async()=>''};}});
  const filter=ids['history-filter'];assert.equal(filter.disabled,false);filter.value='review';filter.fire('change');assert.deepEqual(old.map(r=>r.hidden),[true,true,false]);assert.equal(ids['history-count'].textContent,'1 of 3 shown');assert.equal(fetches,0);
  filter.value='completed';filter.fire('change');await ids['refresh-now'].fire('click');assert.equal(fetches,1);assert.equal(filter.value,'completed');assert.deepEqual(next.map(r=>r.hidden),[true,true]);assert.equal(ids['history-count'].textContent,'0 of 2 shown');
 });

@@ -15,7 +15,36 @@
  reset.addEventListener('click',()=>{q.value='';f.value='all';status.value='all';sort.value='recent';apply();q.focus();});apply();}
  if(root.dataset.live!=='true')return;
  const refreshButton=document.getElementById('refresh-now'), refreshStatus=document.getElementById('refresh-status');
- const checkButton=document.getElementById('provider-check'),checkResults=document.getElementById('check-results');let refreshing=false;
+ const checkButton=document.getElementById('provider-check'),checkResults=document.getElementById('check-results');let refreshing=false,sessionEnding=false,visibilityEpoch=0;
+ // Never follow a server-provided redirect destination. In a cookie-authenticated
+ // dashboard all expired auth paths go to one fixed same-origin sign-in route.
+ function lockSession(destination='/login'){
+  if(root.dataset.session!=='true')return false;
+  if(sessionEnding)return true;
+  sessionEnding=true;root.hidden=true;refreshButton.disabled=true;checkButton.disabled=true;
+  // Only fixed local destinations. Never use a Location response header.
+  location.replace(destination==='/dashboard'?'/dashboard':'/login');return true;
+ }
+ function authExpired(response){return response.status===401||response.type==='opaqueredirect'||[301,302,303,307,308].includes(response.status);}
+ // Defense in depth for DOMParser/importNode: all updated fragments must be
+ // inert, known HTML. Forbid event attributes, URLs, styles, SVG, frames,
+ // forms and scripts even if server output unexpectedly contains them.
+ const tags=new Set(['SECTION','ARTICLE','DIV','P','SPAN','STRONG','SMALL','H2','BUTTON','METER','UL','LI','TABLE','CAPTION','THEAD','TBODY','TR','TH','TD','TIME']);
+ const attributes=new Set(['id','class','role','tabindex','hidden','min','max','value','disabled','type','scope','colspan','datetime']);
+ const safeIds=new Set(['updated-at','ops-evidence','provider-evidence','audit-history-data','history-no-match','empty-row']);
+ function safeRefreshFragment(node){
+  if(!node||node.nodeType!==1)return false;
+  return [node,...node.querySelectorAll('*')].every(element=>{
+   if(element.namespaceURI!=='http://www.w3.org/1999/xhtml'||!tags.has(element.tagName))return false;
+   return Array.from(element.attributes).every(attr=>{
+    if(attr.namespaceURI!==null)return false;
+    const name=attr.name;
+    if(name==='id'&&!safeIds.has(attr.value))return false;
+    if(name==='type'&&element.tagName==='BUTTON'&&attr.value!=='button')return false;
+    return attributes.has(name)||/^(?:aria|data)-[a-z0-9-]+$/.test(name);
+   });
+  });
+ }
  const historyFilter=document.getElementById('history-filter');
  const historyCount=document.getElementById('history-count');
  function applyHistoryFilter(){
@@ -29,24 +58,44 @@
  }
  if(historyFilter){historyFilter.addEventListener('change',applyHistoryFilter);applyHistoryFilter();}
  async function refresh(){
-  if(refreshing||document.hidden)return;refreshing=true;refreshButton.disabled=true;
+  if(refreshing||document.hidden||sessionEnding)return;refreshing=true;refreshButton.disabled=true;const epoch=visibilityEpoch;
   try{
-   const response=await fetch('/dashboard',{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(12000)});
-   if(!response.ok)throw Error('Refresh failed');
-   const next=new DOMParser().parseFromString(await response.text(),'text/html');
-   if(next.getElementById('main')?.dataset.live!=='true')throw Error('Unexpected data');
+   const response=await fetch('/dashboard',{cache:'no-store',credentials:'same-origin',redirect:'manual',headers:{Accept:'text/html'},signal:AbortSignal.timeout(12000)});
+   if(epoch!==visibilityEpoch||sessionEnding)return;
+   if(authExpired(response)&&lockSession())return;
+   if((response.status===403||response.status===503)&&lockSession('/dashboard'))return;
+   if(!response.ok||response.redirected||response.url!==location.origin+'/dashboard'||!/^text\/html(?:\s*;|$)/i.test(response.headers.get('content-type')??''))throw Error('Refresh failed');
+   const html=await response.text();if(epoch!==visibilityEpoch||sessionEnding)return;if(html.length>512*1024)throw Error('Unexpected data');
+   const next=new DOMParser().parseFromString(html,'text/html'),nextMain=next.getElementById('main');
+   // A different tab may sign in as viewer using the same browser cookie.
+   // Never preserve old owner evidence after the server reports a lower role.
+   if(root.dataset.session==='true'&&nextMain?.dataset.session==='true'&&nextMain.dataset.dashboardRole==='viewer'){
+    lockSession('/dashboard');return;
+   }
+   if(nextMain?.dataset.live!=='true'||(nextMain.dataset.session==='true')!==(root.dataset.session==='true')||(root.dataset.session==='true'&&nextMain.dataset.dashboardRole!=='owner'))throw Error('Unexpected data');
    const selectors=['.metrics','#updated-at','#ops-evidence','#provider-evidence','#audit-history-data'];if(hasMemberUI)selectors.push('.trend');
-   for(const sel of selectors)if(!next.querySelector(sel)||!document.querySelector(sel))throw Error('Unexpected data');
-   const newRows=next.getElementById('member-rows');if(hasMemberUI&&(!newRows||!newRows.querySelector('#empty-row')))throw Error('Unexpected data');
-   const newBuckets=Array.from(next.querySelectorAll('.bucket[data-filter]'));if(newBuckets.length!==buttons.length)throw Error('Unexpected data');
+   for(const sel of selectors)if(!safeRefreshFragment(next.querySelector(sel))||!document.querySelector(sel))throw Error('Unexpected data');
+   const newRows=next.getElementById('member-rows');if(hasMemberUI&&(!newRows||!newRows.querySelector('#empty-row')||Array.from(newRows.querySelectorAll('.member-row')).some(row=>!safeRefreshFragment(row))))throw Error('Unexpected data');
+   const newBuckets=Array.from(next.querySelectorAll('.bucket[data-filter]'));if(newBuckets.length!==buttons.length||newBuckets.some(node=>!safeRefreshFragment(node)))throw Error('Unexpected data');
    for(const sel of selectors)document.querySelector(sel).replaceWith(document.importNode(next.querySelector(sel),true));
    for(const button of buttons){const match=newBuckets.find(x=>x.dataset.filter===button.dataset.filter);if(match)button.replaceChildren(...Array.from(match.childNodes).map(x=>document.importNode(x,true)));}
    if(hasMemberUI){for(const old of b.querySelectorAll('.member-row'))old.remove();for(const row of newRows.querySelectorAll('.member-row'))b.insertBefore(document.importNode(row,true),empty);
-   rows=getRows();apply();}applyHistoryFilter();refreshStatus.textContent='Live data refreshed successfully.';
-  }catch{refreshStatus.textContent='Refresh unsuccessful. Showing last successful data; retry or sign in again.';}
-  finally{refreshing=false;refreshButton.disabled=false;}
+   rows=getRows();apply();}applyHistoryFilter();refreshStatus.textContent='Live data refreshed successfully.';if(root.dataset.session==='true')root.hidden=false;
+  }catch{
+   if(epoch!==visibilityEpoch||sessionEnding)return;
+   // A cookie session must not retain the protected view if the refreshing
+   // request cannot verify its authority again, even on transport failure.
+   if(!lockSession('/dashboard'))refreshStatus.textContent='Refresh unsuccessful. Showing last successful data; retry or sign in again.';
+  }
+  finally{refreshing=false;if(!sessionEnding){refreshButton.disabled=false;if(epoch!==visibilityEpoch&&!document.hidden)void refresh();}}
  }
  refreshButton.addEventListener('click',refresh);setInterval(refresh,30000);
+ if(root.dataset.session==='true'){
+  // Hide before another tab can change the shared cookie. A foreground
+  // revalidation must be newer than any request pending when the tab hid.
+  document.addEventListener?.('visibilitychange',()=>{visibilityEpoch++;root.hidden=true;if(!document.hidden)void refresh();});
+  if(typeof window!=='undefined')window.addEventListener('pageshow',event=>{if(event.persisted){visibilityEpoch++;root.hidden=true;void refresh();}});
+ }
  const dialog=document.getElementById('check-dialog'),cancel=document.getElementById('check-cancel'),confirm=document.getElementById('check-confirm');
  const summary=document.getElementById('check-summary'),providerList=document.getElementById('check-providers');
  const keys=['database','groq','sheets','privateChannel','slack','email'];
@@ -66,12 +115,14 @@
  dialog.addEventListener('cancel',event=>{event.preventDefault();dismiss();});
  dialog.addEventListener('close',()=>{if(!checking)checkButton.focus();});
  confirm.addEventListener('click',async()=>{
-  if(checking||!dialog.open)return;
+  if(checking||sessionEnding||!dialog.open)return;
   checking=true;checkButton.disabled=true;confirm.disabled=true;
   dialog.close();showResult('running','Running live integration checks. Please wait; do not refresh or retry.');summary.focus();
   try{
-   const res=await fetch('/ops/self-test',{method:'POST',headers:{'X-Agent-Check':'run'},credentials:'same-origin',signal:AbortSignal.timeout(60000)});
+   const res=await fetch('/ops/self-test',{method:'POST',headers:{'X-Agent-Check':'run'},credentials:'same-origin',redirect:'manual',signal:AbortSignal.timeout(60000)});
    if(res.status===429){showResult('caution','Cooldown active. A check is recent or in progress; wait at least five minutes before trying again. No additional check was started by this request.');return;}
+   if(authExpired(res)&&lockSession())return;
+   if((res.status===403||res.status===503)&&lockSession('/dashboard'))return;
    if(res.status===401||res.status===403){showResult('danger','Permission denied. Sign in again to run a new check.');return;}
    if(res.status===503){showResult('caution','The service is not ready. No new check was started; verify service status before retrying.');return;}
    if(!res.ok)throw Error('Check unavailable');
@@ -90,6 +141,6 @@
    else if(states.some(v=>['not_configured','not_verified','not_attempted'].includes(v)))showResult('caution','Check complete — some integrations are unconfigured or unverified. Review the provider outcomes.',checks);
    else showResult('success','Check complete. Providers returned successful or accepted results; Slack or email acceptance does not prove recipient receipt.',checks);
   }catch{showResult('caution','Check not confirmed. The request may have started; inspect Slack and your configured inbox, then wait at least five minutes before retrying.');}
-  finally{checking=false;checkButton.disabled=false;confirm.disabled=false;if(document.activeElement===summary)checkButton.focus();}
+  finally{checking=false;if(!sessionEnding){checkButton.disabled=false;confirm.disabled=false;if(document.activeElement===summary)checkButton.focus();}}
  });
 })();

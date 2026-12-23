@@ -3,10 +3,13 @@ import { readIntegrationHistory } from './src/dashboard/integration-history.js';
 import { renderDashboard, renderViewerDashboard, demoDashboardView, dashboardHeaders, registerDashboardAssets } from './src/dashboard/render.js';
 import { verifyCRMWrite, runOperationsQA } from './src/services/operations-qa.js';
 import { answerOperationsQuestion, operationsQAResponse } from './src/services/operations-questions.js';
+import { answerProjectDocs, projectDocsResponse } from './src/services/project-docs.js';
 import { checkProduction } from './src/services/production-check.js';
 import { checkSlackHistoryScope } from './src/services/slack-scope-check.js';
 import { pathToFileURL } from 'node:url';
-import { isOperator, dashboardAuth, dashboardMutationGuard } from './src/services/safety.service.js';
+import { isOperator, dashboardMutationGuard } from './src/services/safety.service.js';
+import { createDashboardSessionStore } from './src/services/dashboard-sessions.js';
+import { registerDashboardSessionRoutes, sessionDashboardAuth, sessionMutationOrigin } from './src/services/dashboard-http-auth.js';
 import 'express-async-errors';
 import pkg from "@slack/bolt";
 const { App } = pkg;
@@ -143,9 +146,25 @@ export class SlackAIAgent {
     this.slackApp.command("/analyze", async ({ command, ack, respond, client }) => {
       await ack();
       const say = message => respond(typeof message === "string" ? { text: message, response_type: "ephemeral" } : {...message,response_type:"ephemeral"});
-      if (this.stopping || !isOperator(command.user_id, command.channel_id)) { await say("Not authorized to analyze members."); return; }
+      if (this.stopping || !isOperator(command.user_id, command.channel_id)) { await say("Not authorized for private operations."); return; }
       try {
         const text = (command.text || "").trim();
+        // Curated public project docs, distinct from private Slack-note retrieval.
+        // Same existing authorization and scope; separate process-local cooldown.
+        if (/^docs(?:\s|$)/i.test(text)) {
+          if (process.env.OPERATIONS_QA_ENABLED !== 'true') { await say(projectDocsResponse({status:'denied'})); return; }
+          if (!this.ready || this.stopping) { await say(projectDocsResponse({status:'unavailable'})); return; }
+          if (this.projectDocsInFlight || Date.now()-(this.lastProjectDocsAt??0)<60000) {
+            await say("Project documentation cooldown: try again in one minute."); return;
+          }
+          this.projectDocsInFlight=true; this.lastProjectDocsAt=Date.now();
+          try {
+            const result=await answerProjectDocs(this.webClient,{userId:command.user_id,channelId:command.channel_id,question:text.slice(4).trim()});
+            await say(projectDocsResponse(result));
+          } finally { this.projectDocsInFlight=false; }
+          return;
+        }
+
         // Explicit operational evidence lookup; no member writes, model call or broadcast.
         if (/^ask(?:\s|$)/i.test(text)) {
           if (process.env.OPERATIONS_QA_ENABLED !== 'true') { await say(operationsQAResponse({status:'denied'})); return; }
@@ -163,7 +182,7 @@ export class SlackAIAgent {
 
         // Operator access does not establish the data subject's consent.
         // No lookup (including historical records), inference, research or write.
-        await say("Member analysis is disabled pending a verified purpose-specific consent workflow. Use /analyze ask for operational notes.");
+        await say("Member analysis is disabled pending a verified purpose-specific consent workflow. Use /analyze ask for operational notes or /analyze docs help for project documentation.");
 
       } catch (error) {
         logger.error('Error in /analyze command');
@@ -185,6 +204,9 @@ export class SlackAIAgent {
   setupExpress() {
     this.app.disable("x-powered-by");
     registerDashboardAssets(this.app);
+    const sessionStore=this.dashboardSessionStore??createDashboardSessionStore(this.pool);
+    registerDashboardSessionRoutes(this.app,sessionStore,express.urlencoded({extended:false,limit:"6kb",parameterLimit:2}));
+    const auth=(allowViewer=false)=>sessionDashboardAuth(sessionStore,process.env,{allowViewer});
     this.app.get("/demo",(_req,res)=>process.env.DEMO_ENABLED==="true"?dashboardHeaders(res).send(renderDashboard(demoDashboardView())):res.sendStatus(404));
 
     // Health check
@@ -202,10 +224,10 @@ export class SlackAIAgent {
       }catch{return res.status(503).json({status:'not_ready'});}
       finally{clearTimeout(timeout);}
     });
-    this.app.get('/status',dashboardAuth(),(_req,res)=>res.json({ready:!!this.ready&&!this.stopping,mode:this.readOnly?'production_read_only':this.autonomousEnabled?'automatic_configured':'manual',slackSocket:this.slackConnected===true,privateChannelVerified:this.privateChannelVerified===true,queue:{waiting:Number(this.queue?.size)||0,running:Number(this.queue?.pending)||0,limit:this.maxQueue??100},metrics:this.metrics??{queued:0,completed:0,rejected:0,failed:0}}));
+    this.app.get('/status',auth(),(_req,res)=>res.json({ready:!!this.ready&&!this.stopping,mode:this.readOnly?'production_read_only':this.autonomousEnabled?'automatic_configured':'manual',slackSocket:this.slackConnected===true,privateChannelVerified:this.privateChannelVerified===true,queue:{waiting:Number(this.queue?.size)||0,running:Number(this.queue?.pending)||0,limit:this.maxQueue??100},metrics:this.metrics??{queued:0,completed:0,rejected:0,failed:0}}));
 
     // Operator-triggered provider check. No arbitrary message, recipients or records.
-    this.app.post('/ops/self-test',dashboardAuth(),dashboardMutationGuard,async(req,res)=>{
+    this.app.post('/ops/self-test',sessionMutationOrigin(),auth(),dashboardMutationGuard,async(req,res)=>{
       if(!this.ready||this.stopping)return res.status(503).json({status:'not_ready'});
       if(this.checkRunning||Date.now()-(this.lastCheckAt??0)<300000)return res.status(429).json({status:'cooldown'});
       this.checkRunning=true;this.lastCheckAt=Date.now();
@@ -214,7 +236,7 @@ export class SlackAIAgent {
     });
 
     // Web Dashboard
-    this.app.get("/dashboard", dashboardAuth(process.env,{allowViewer:true}), async (req, res) => {
+    this.app.get("/dashboard", auth(true), async (req, res) => {
       let client = null;
       try {
         client = await this.pool.connect();
@@ -225,7 +247,7 @@ export class SlackAIAgent {
           // timestamps, CRM states, provider status, queue metrics or audit rows.
           const aggregate=await client.query('SELECT COUNT(*) AS count FROM member_analyses');
           await client.query('COMMIT');
-          return dashboardHeaders(res).send(renderViewerDashboard(Number(aggregate.rows[0]?.count)));
+          return dashboardHeaders(res,false,req.dashboardSession===true).send(renderViewerDashboard(Number(aggregate.rows[0]?.count),{sessionAuthenticated:req.dashboardSession===true}));
         }
         const total = await client.query('SELECT COUNT(*) FROM member_analyses');
         const totalCount = Number(total.rows[0]?.count)||0;
@@ -235,7 +257,7 @@ export class SlackAIAgent {
         const qa=!this.readOnly&&this.ready?(await client.query("SELECT started_at,finished_at,results FROM operations_qa_runs WHERE run_id NOT LIKE 'integration-check-%' ORDER BY started_at DESC LIMIT 1")).rows[0]:null;
         const providerHistory=!this.readOnly&&this.ready?await readIntegrationHistory(client):null;
         await client.query('COMMIT');
-        dashboardHeaders(res,true).send(renderDashboard({totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected}));
+        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected}));
       } catch (error) {
         if(client)try{await client.query('ROLLBACK');}catch{}
         res.status(500).send('Dashboard unavailable');

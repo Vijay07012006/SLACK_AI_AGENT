@@ -2,7 +2,7 @@
 
 **Secure community operations engineering prototype.** A Node.js project demonstrating controlled integration verification, source-quoted private Slack note lookup, durable PostgreSQL audit and queue contracts, and a protected operations dashboard. The public review/scoring experience is entirely fictional. Real-member analysis, CRM writes and member-directed automation are disabled in this release; the proposed per-subject consent registry is not shipped.
 
-[Public interactive demo](https://slack-ai-operations-demo.onrender.com/) · [Engineering checks](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions) · [Operations runbook](docs/operations-runbook.md) · [Verification evidence](docs/verification.md) · [Staging checklist](docs/staging-checklist.md) · [Portfolio case study](docs/portfolio-case-study.md) · [Engineering execution plan](docs/engineering-execution-plan.md)
+[Public interactive demo](https://slack-ai-operations-demo.onrender.com/) · [Engineering checks](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions) · [Operations runbook](docs/operations-runbook.md) · [Verification evidence](docs/verification.md) · [Staging checklist](docs/staging-checklist.md) · [Portfolio case study](docs/portfolio-case-study.md) · [Engineering execution plan](docs/engineering-execution-plan.md) · [Browser sign-in and security](docs/browser-session-security.md)
 
 ## Try it in 60 seconds
 
@@ -14,6 +14,7 @@ Open the public demo, filter and sort the fictional member records, then run the
 - LangChain + Groq GPT-OSS 120B, bounded diagnostic inference using fictional inputs and structured-output validation. No real-member profile scoring.
 - PostgreSQL persistence, advisory locks, duplicate prevention, transaction-based migration and durable action claims. A synthetic-only [durable queue foundation](docs/durable-queue.md) provides idempotency, bounded leases and fencing; a bounded [synthetic worker lab](docs/synthetic-worker.md) runs only against a dedicated disposable loopback PostgreSQL database; no live worker registered.
 - Authenticated responsive operations dashboard with live 30-second refresh, aggregate/status reporting, production QA evidence, a separate latest provider-check panel and bounded read-only integration history. Owner integration operations and an opt-in aggregate-only viewer role are separated by [dashboard authorization](docs/dashboard-access.md). Member review filters and scoring examples belong to the public synthetic demo.
+- First-party browser sign-in using the existing configured owner/viewer secret; bounded revocable sessions, no raw session identifier in database or client script. See [sign-in/security contract](docs/browser-session-security.md). This remains role authorization, not SSO, MFA or passkeys.
 - Accessible integration-check confirmation, state-specific result cards, structured Slack Block Kit reports, and responsive HTML/plain-text email notifications.
 - Fictional Google Sheets QA writes/readback in a dedicated synthetic tab; production CRM writes and review mutations are disabled. Explicit delivery tracking preserves uncertain status rather than blind retry.
 - [Real-member processing boundary](docs/member-data-boundary.md): profile-derived outreach, digests and reminders are disabled, including through legacy configuration paths. No real consent grant or registry activation is claimed.
@@ -67,10 +68,11 @@ Visit `http://127.0.0.1:3000/demo`. `npm run build:demo` generates the public st
 
 ## Configure and operate
 
-Start from [.env.example](.env.example). Put actual keys in the hosting secret configuration, never a committed file, screenshot or chat. Hosted PostgreSQL requires verified TLS. Existing owner access requires a random 32+ character token; the optional viewer credential is distinct and disabled unless configured. See [role boundaries](docs/dashboard-access.md). Slack operations require a private non-external-shared channel, bot membership and a verified operator allowlist.
+Start from [.env.example](.env.example). Put actual keys in the hosting secret configuration, never a committed file, screenshot or chat. Hosted PostgreSQL requires verified TLS. Existing owner access requires the current random 32+ character token; the optional viewer credential is distinct and disabled unless configured. Browser sign-in uses `admin` and the existing secret at the exact dedicated Render HTTPS origin's `/login`; no new credential is needed. Existing explicit non-browser Basic/Bearer clients remain supported. See [sign-in guide](docs/browser-session-security.md) and [role boundaries](docs/dashboard-access.md). Slack operations require a private non-external-shared channel, bot membership and a verified operator allowlist.
 
 - `GET /health`: process liveness; `GET /ready`: bounded DB readiness.
-- Authenticated `GET /status`: aggregate metrics and mode; `GET /dashboard`: private reporting.
+- `GET /login` and same-origin `POST /login`: existing role credential creates a bounded, opaque server-backed session; `POST /logout`: revoke the current session.
+- Owner-authenticated `GET /status`: aggregate metrics and mode; `GET /dashboard`: protected role-specific reporting.
 - Authenticated `POST /ops/self-test` with `X-Agent-Check: run`: fixed provider check, five-minute cooldown and rolling 24-hour check cap, no member/CRM records created. Optional owner email needs a verified sender and Resend API key.
 - `PRODUCTION_QA_RUN_ID`: explicit one-time operator-configured QA run, atomically claimed in PostgreSQL; creates a separate fictional sheet tab if absent, verifies exact readback, and posts one labeled private Slack QA message. Replays do not resend; never overwrite an existing test tab with unexpected contents.
 
@@ -84,7 +86,7 @@ See [proposed consent and data governance](docs/data-governance.md), the [Slack 
 Read the [zero-cost engineering roadmap](docs/roadmap.md) for staged architecture, measurable release gates, safety constraints and provider limits.
 
 - Consent policy approval and deterministic enforcement for a legitimate permitted operational purpose; no profile-based marketing.
-- Future identity-based sign-in, per-user revocation and tenant isolation; the current shared-secret owner/viewer roles and synthetic worker lab are intentionally bounded.
+- Future identity-based sign-in/SSO, MFA or passkeys only with owner approval and manual enrollment, per-user revocation and tenant isolation; browser sessions remain shared-secret owner/viewer roles.
 - Approved knowledge retrieval and deterministic evaluations, durable budget/telemetry controls.
 - Isolated backup restore drill, container OS security scanning and future production delivery migration; OAuth only after platform and privacy review.
 
@@ -92,3 +94,7 @@ Project by **Vijay Kumar** · [GitHub](https://github.com/Vijay07012006) · AI-a
 
 ### Private operational note lookup (optional, default off in configuration)
 Use `/analyze ask ...` to retrieve bounded, tagged operational notes from the verified private operations channel. Returns exact source-quoted evidence, not AI-generated claims; no profile analysis, external model calls or records are written. Controlled live positive and unsupported-query tests passed on 23 Dec 2026; production remains limited to the verified operator and private operations channel. [Setup, scopes, safety and verification](docs/operations-qa.md).
+
+### Public documentation reference (bounded rollout)
+
+`/analyze docs help` offers a reviewed public repository documentation reference in the same verified operations channel. This candidate uses fixed public summaries/commit-pinned citations, not Slack history, a model or arbitrary web browsing. See [source and verification boundaries](docs/browser-session-security.md#public-project-documentation-lookup). Production live command evidence must be verified separately.
