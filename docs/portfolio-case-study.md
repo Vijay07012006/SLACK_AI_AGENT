@@ -1,66 +1,50 @@
-# Portfolio case study — Slack AI Agent Operations Studio
+# Case study — a controlled operations assistant, not an autonomous CRM
 
-**Project type:** single-workspace community-operations engineering prototype · **Snapshot:** 23 December 2026 · **Source baseline:** [PR #9](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/9).
+**Project:** Slack AI Agent Operations Studio · single-workspace engineering prototype. [Public fictional demo](https://slack-ai-operations-demo.onrender.com/) · [Source](https://github.com/Vijay07012006/SLACK_AI_AGENT) · [CI](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions)
 
-[Public fictional demo](https://slack-ai-operations-demo.onrender.com/) · [Source](https://github.com/Vijay07012006/SLACK_AI_AGENT) · [CI evidence](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51271890268)
+## Design challenge
 
-## Problem and design
+Operations automation is only useful if a human can tell what was authorized, what actually ran, and which evidence remains uncertain. The engineering goal is reliable, auditable, bounded assistance under a free-hosting constraint — not broad autonomous automation or real-member scoring.
 
-The goal is to demonstrate reliable, auditable workflow orchestration with constrained provider integrations, not to maximize automation at the expense of consent or security. A human operator needs clear status and evidence, a safe way to verify connected services, and a well-defined response when delivery is uncertain or the service is sleeping.
+The Node.js/Express and Slack Bolt service stores minimal durable operational state in PostgreSQL; the separate fictional demo illustrates state transitions without provider connections. Constrained Groq inference orders fixed reviewed public evidence rather than allowing the model to invent facts or initiate actions. The owner dashboard combines status-only audit history, process-local telemetry and secure access. See [architecture and threat boundaries](portfolio-engineering.md).
 
-The prototype uses JavaScript/Node.js with Slack Bolt Socket Mode, Express, PostgreSQL on Neon, LangChain/Groq structured inference, Google Sheets and Resend. Render hosts the controlled service. A separate browser-only fictional demo illustrates decision and reconciliation states without contacting those providers. It is intentionally not a live member-data portal.
+## Demonstrable engineering
 
-## The engineering story (what has verification)
+| Feature | What to show | What not to claim |
+|---|---|---|
+| Human authorization | Plan approval and a distinct execution confirmation, one durable record, manual fenced recovery | Autonomous worker or exactly-once external delivery |
+| AI knowledge | Pinned reviewed source, complete evidence-order permutation, invalid response fallback | General-purpose RAG, arbitrary AI tool execution or model accuracy |
+| Reliability | Isolation and concurrency tests, stale-fence rejection, terminal outcomes, receipt uncertainty | Production uptime or guaranteed provider delivery |
+| Authentication | Owner/viewer separation, tested session flow, optional user-verified passkeys and token recovery | Mandatory MFA, SSO or multi-tenant identity |
+| Observability | Fixed process-local counts and elapsed times, separate historical diagnostic rows and explanations | Current provider health from old audit records or durable cross-process metrics |
+| Delivery engineering | Pinned dependency lock, CI jobs, synthetic container/demo, redacted secret scan and measured fixture benchmark | Comprehensive security or production-scale capacity |
 
-| Component | Demonstrated behavior |
-|---|---|
-| Security boundaries | Authenticated dashboard, private Slack channel/operator allowlist, input and model-output validation, status-only audit history, controlled provider checks. |
-| Reliability | Durable PostgreSQL claims, replay prevention within the protected window, explicit uncertain state instead of blind retry, an internal typed synthetic queue with row locking, leases and fencing demonstrated in isolated tests. No live queue worker. |
-| Evidence-grounded Q&A | Owner-confirmed positive return of a tagged fictional operational note, exact source link and requester-only Slack response; unrelated question returned an ephemeral unsupported result. This is extractive retrieval, not a generative answer, not broad workspace search. |
-| User experience | Responsive dashboard, integration-check confirmation and provider cards, separate bounded audit/reconciliation history, accessible status messages, structured Slack and responsive HTML/plain-text email reports. |
-| Test discipline | 161 regression tests including 101 deterministic safety fixtures, and isolated PostgreSQL integration in successful PR #9 CI. Tests verify specific contracts, not model accuracy or full security coverage. |
+Phase 4's historical [exact-head CI](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51342939702) and [PR](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/22) provide a verified 360-test baseline. The Phase 5 UI baseline has its own [main-push CI](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51385126171); the integrated candidate must repeat exact checks. The UI uses a self-hosted licensed typeface. This portfolio deliberately excludes private production rows, recipient details, provider identifiers, credentials, real use screenshots and live request logs. Reproduce the new [local authenticated HTTP fixture benchmark](performance-http-baseline.md); this is not a production benchmark. Free hosting can sleep; a warm test does not establish cold-start performance.
 
-## Measured evidence — one controlled provider check
+## Recruiter walkthrough — 90 seconds (recording plan)
 
-The 12:52 IST owner-triggered diagnostic on 23 December 2026 recorded **1.72 s** elapsed. Its locally recorded stage timings were:
+Use a clean isolated checkout, current generated fictional public demo, and **only synthetic owner fixtures** where a protected screen is needed. Label every scene clearly; never capture the actual owner dashboard, Slack private messages, authenticator PIN, browser profile or host console. If a real feature cannot be safely recreated, use a labeled architecture/state diagram instead of pretending the public demo implements it.
 
-| Stage | Recorded duration |
-|---|---:|
-| PostgreSQL check | 16 ms |
-| Groq synthetic inference | 413 ms |
-| Sheets metadata | 959 ms |
-| Private Slack channel verification | 51 ms |
-| Slack message API | 88 ms |
-| Resend email API acceptance | 78 ms |
+| Time | Visual / action | Suggested voiceover or caption |
+|---|---|---|
+| 0–12 s | Title, current fictional demo, repository | “I built a security-first Slack operations prototype. This is a fictional demonstration, not production data.” |
+| 12–28 s | Demo filters and deterministic Workflow Scenario Lab; show pending/uncertain | “The operator can inspect states and evidence. An uncertain result is a reason to reconcile, not automatically resend.” |
+| 28–44 s | Actual safe test fixture or workflow state diagram, approval then separate execution | “Approval records intent. A second confirmation creates one durable read-only claim, protected by leases and fencing.” |
+| 44–58 s | Architecture and public source citation display (synthetic fixture) | “The AI assistant can order reviewed evidence. It cannot introduce facts or trigger actions; an invalid model output falls back.” |
+| 58–72 s | Synthetic monitoring screen and optional passkey diagram/fixture | “Process metrics and historical diagnostic evidence stay separate. Owner access is role-bound, with optional device-verified passkeys and token recovery.” |
+| 72–90 s | CI evidence, isolated benchmark methodology, GitHub source | “Tests cover replay, concurrency, recovery and access controls. The benchmark is a local synthetic measurement. Free hosting and single-workspace scope are explicit limits.” |
 
-The matching Gmail receipt was verified separately. Provider acceptance is not proof of inbox delivery, and the stage durations are not receipt latencies. This is one observation, not a statistically representative performance benchmark; total elapsed time includes other work. No real member or production CRM row was written by the integration check.
+Use a static fictional demo capture if the isolated owner UI is unavailable; do not fabricate interaction evidence. Public publishing is separate from creating this recording.
 
-A separate [100-call fixed synthetic local renderer timing](performance-baseline.md) produced p50 0.995 ms and p95 4.421 ms on a shared development environment; it measures server-side HTML generation only. Do not combine that metric with live provider latency or claim production p95. Render Free idled down at 12:12:32 IST and a 12:14 Slack question timed out; the successful unsupported-answer test after warming the dashboard at 12:23 shows why availability and function correctness require separate evidence.
+## Interview questions
 
-## A recruiter-friendly 90-second demo
+- **Why PostgreSQL rather than a paid queue?** For a small manually triggered workflow, it enables transactional uniqueness, lease claims and fencing without another service. The request-driven diagnostic is read-only. Real external side effects have separate uncertainty and human reconciliation requirements.
+- **Why does the model only order fixed evidence?** The risk is an invented or unsafe instruction presented as policy. Deterministic selection, closed-evidence permutation and validated fallback make this feature smaller but verifiable. Public citations are reconstructed locally, not supplied by the model.
+- **How is auth tested?** Distinguish owner/viewer sessions, exact origin and intentional mutation header, durable one-time challenge, WebAuthn signature/user verification and replay/counter protection, token recovery. Optional passkeys do not replace the recovery secret or create SSO.
+- **What happens on a crash?** Refresh stored state rather than assuming success, only resume an eligible request with expected prior attempt, prevent stale claimant settlement, and never auto-resend ambiguous delivery.
+- **What does your dashboard measure?** Process-local counts and bounded elapsed/outcomes, reset on restart; persisted recent diagnostic evidence is a separate historical record. It is not a cloud monitoring service or production SLA.
+- **What is still unsolved?** Tenant identity/OAuth, subject-consent governance, safe distribution, cross-instance monitoring and production capacity measurement. Free hosting can sleep; no automated keepalive or continuous worker is promised.
 
-1. Open the [public synthetic demo](https://slack-ai-operations-demo.onrender.com/) and demonstrate search, score and status filters over fictional records.
-2. Run the eight deterministic workflow-scenario checks. Explain the difference between a duplicate, invalid output, confirmed simulated CRM action and uncertain outcome. The browser simulation has no live integrations or real writes.
-3. Open [CI results](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51271890268) and [verified operations evidence](verification.md). Explain how database-backed claims and reconciliation protect against repeated actions; show the [durable queue contract](durable-queue.md) and why its synthetic proof is not an active external worker.
-4. Discuss the one measured provider check and cold-start failure honestly; explain why free-tier quotas require bounded, on-demand operation rather than claiming always-on infrastructure.
-5. Present the [engineering plan](engineering-execution-plan.md) and remaining gates: dashboard role/session hardening, explicit approved data-purpose enforcement, worker reliability, approved knowledge retrieval, reproducible container delivery and future installation/tenant isolation. These are proposed or in progress, not completed features at this snapshot.
+Suggested interview positioning: “I developed a controlled Slack operations engineering prototype and used AI-assisted tools for implementation and review. I can explain the design, show reproducible synthetic evidence and describe what remains unimplemented.” Be candid about your contributions and AI-assisted changes.
 
-## Interview discussion prompts
-
-- **Why PostgreSQL rather than a paid queue?** The workload is small and cost-constrained. PostgreSQL offers durable state, atomic row claims, leases and idempotent keys. Network operations can still be ambiguous; a transaction/lease cannot guarantee exactly-once external delivery, so reconciliation remains explicit.
-- **What does the AI output mean?** It is validated structured output from bounded synthetic or permitted input, not truth about a person or a permission to act. The current operational Q&A is source quoting and does not need LLM inference. Unsupported queries abstain.
-- **How is access enforced?** Currently a token-protected dashboard and exact operator/channel checks. Per-subject consent enforcement, role-specific sessions and tenant isolation require independent tests and rollout; a mere allowlist is not consent.
-- **How did you validate correctness?** Different evidence layers: deterministic tests, isolated real database claims, controlled production provider acceptance and matching receipt, plus owner-observed Slack command results. A fixture does not prove a live action or overall security.
-- **What happens if free hosting sleeps?** Acknowledge the limitation, warm on demand and verify readiness, preserve durable state and avoid automated keepalives or retry loops. No 24/7 SLA or paid infrastructure is claimed.
-
-Suggested portfolio positioning: “I developed a community-operations prototype and used AI-assisted engineering tools to improve validation, hardening, tests and documentation. I can explain the design decisions, verify the behavior and show what remains unimplemented.” Be specific about your own work, decisions, reviews and tests; do not imply you independently authored every AI-assisted change, claim unverified benchmarks or present speculative features as functioning. Do not publish production screenshots, IDs, operator data, member profiles, provider keys or logs.
-
-## Explicit non-goals and limitations
-
-This is not an autonomous lead-generation tool, employment or person-ranking product, profile-based marketing system, or Slack-endorsed commercial service. The public scoring workflow is synthetic teaching material. Real member processing, CRM outreach and promotional contact remain disabled or out of scope; approved consent alone cannot override [Slack platform policy](https://docs.slack.dev/developer-policy/). No customer rollout, multi-tenant authorization, comprehensive PII detector, paid distribution permission, or guaranteed uptime is claimed.
-
-The source is public for portfolio inspection. A repository license text has not been verified; package metadata alone is not a verified license grant. The owner should make an explicit license/distribution decision before offering reuse terms or commercial installations. See [execution plan and platform guardrails](engineering-execution-plan.md).
-
-## Security-first release follow-up
-
-[PR #10](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/10) introduces shared-secret owner/viewer role boundaries, aggregate-only protected dashboard views, unconditional member-workflow denial, exact private-channel metadata validation, a bounded disposable PostgreSQL worker lab, pinned Docker and independent secret-scan gates. The combined local suite passed 171 tests. Initial remote offline, secret and container jobs passed; the isolated worker rejected Docker port-forwarded server addressing as designed. We preserved the worker’s strict loopback guard and corrected the CI network topology rather than weakening safety. Final remote CI/deployment evidence is tracked in the PR; the worker is never started in the live app.
+The source is public for inspection; no complete verified license grant or Slack endorsement is claimed. Real-member processing, profiling-based marketing and CRM/outreach automation remain disabled. See [member boundary](member-data-boundary.md), [Slack policy](https://docs.slack.dev/developer-policy/) and [the future engineering plan](engineering-execution-plan.md).
