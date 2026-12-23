@@ -1,4 +1,5 @@
 import { renderDashboard, demoDashboardView, dashboardHeaders, registerDashboardAssets } from './src/dashboard/render.js';
+import { verifyCRMWrite, runOperationsQA } from './src/services/operations-qa.js';
 import { checkProduction } from './src/services/production-check.js';
 import { pathToFileURL } from 'node:url';
 import { escapeHTML, escapeSlack, validMemberId, isOperator, isAllowedDM, getThresholds, dashboardAuth, parseTrialUrl } from './src/services/safety.service.js';
@@ -131,6 +132,11 @@ export class SlackAIAgent {
     const auth=await this.sheetsAuth.getClient();
     const sheets=google.sheets({version:'v4',auth});
     await sheets.spreadsheets.get({spreadsheetId:process.env.GOOGLE_SHEET_ID,fields:'spreadsheetId'},{timeout:10000});
+  }
+
+  async verifyCRMWrite(){
+    const auth=await this.sheetsAuth.getClient();const sheets=google.sheets({version:'v4',auth});
+    return verifyCRMWrite(sheets.spreadsheets,process.env.GOOGLE_SHEET_ID);
   }
 
   async appendCRM(row,operatorId){
@@ -374,8 +380,10 @@ export class SlackAIAgent {
         const distLabels = Object.keys(distBuckets);
         const distValues = Object.values(distBuckets);
 
+        const legacy=await client.query('SELECT COUNT(*) AS count FROM member_analyses WHERE member_id IS NULL');
+        const qa=!this.readOnly&&this.ready?(await client.query('SELECT started_at,finished_at,results FROM operations_qa_runs ORDER BY started_at DESC LIMIT 1')).rows[0]:null;
         await client.query('COMMIT');
-        dashboardHeaders(res,true).send(renderDashboard({totalCount,avgScore,highFitCount,todayCount,threshold:this.thresholds.dm,lastUpdated,trendLabels,trendValues,distLabels,distValues,recent:recent.rows,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics}));
+        dashboardHeaders(res,true).send(renderDashboard({totalCount,avgScore,highFitCount,todayCount,threshold:this.thresholds.dm,lastUpdated,trendLabels,trendValues,distLabels,distValues,recent:recent.rows,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,legacyCount:Number(legacy.rows[0]?.count)||0,qa,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected}));
       } catch (error) {
         if(client)try{await client.query('ROLLBACK');}catch{}
         res.status(500).send('Dashboard unavailable');
@@ -529,6 +537,9 @@ export class SlackAIAgent {
       });
 
       logger.info("Slack AI Agent is running and ready to process events.");
+      if(process.env.PRODUCTION_QA_RUN_ID&&!this.readOnly){
+        this.qaPromise=runOperationsQA(this,process.env.PRODUCTION_QA_RUN_ID).then(result=>logger.info('Operations QA: '+JSON.stringify(result))).catch(()=>logger.warn('Operations QA result uncertain; inspect durable claim before retrying'));
+      }
 
     } catch (error) {
       this.ready=false;

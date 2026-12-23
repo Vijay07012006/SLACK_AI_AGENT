@@ -75,6 +75,7 @@ export async function initDatabase() {
     `);
 
     await client.query(`ALTER TABLE member_analyses ADD COLUMN IF NOT EXISTS crm_sync_state VARCHAR(32), ADD COLUMN IF NOT EXISTS crm_synced_at TIMESTAMP, ADD COLUMN IF NOT EXISTS review_state VARCHAR(32), ADD COLUMN IF NOT EXISTS review_by VARCHAR(255), ADD COLUMN IF NOT EXISTS follow_up_notified_at TIMESTAMP, ADD COLUMN IF NOT EXISTS follow_up_claimed_at TIMESTAMP`);
+    await client.query(`CREATE TABLE IF NOT EXISTS operations_qa_runs (run_id VARCHAR(80) PRIMARY KEY, started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), finished_at TIMESTAMPTZ, results JSONB)`);
     await client.query('COMMIT');
     logger.info('Database schema initialized and migrated');
   } catch (error) {

@@ -1,104 +1,87 @@
-# Slack AI Agent & Community CRM — Operations Studio
+# Slack AI Agent — Operations Studio
 
-A Node.js/Express application using Slack Bolt, PostgreSQL, and Groq via LangChain to help community operators review product relevance and manage a CRM. Scores are suggestions for human review, not verified assessments of a person. No automatic participation or outreach is enabled by default.
+**Secure community intelligence and operator-reviewed CRM.** A self-developed Node.js application that turns authorized Slack events and operator requests into structured AI recommendations, tracks review and CRM outcomes in PostgreSQL, and provides a private operations dashboard. Scores are suggestions for human review, not verified facts about people.
 
-## 60-second reviewer tour
+[Public interactive demo](https://slack-ai-operations-demo.onrender.com/) · [Engineering checks](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions) · [Operations runbook](docs/operations-runbook.md) · [Staging checklist](docs/staging-checklist.md)
 
-1. Open [the self-contained synthetic dashboard preview](docs/demo.html) locally, or run `npm ci && npm run demo` and visit `http://localhost:3000/demo`. No provider credentials or database required.
-2. Read the architecture diagram and inspect the [automated tests](test/).
-3. Run `npm test` for synthetic application, HTTP and dashboard interaction tests. Run `npm run test:postgres` against a dedicated local test database using the [staging checklist](docs/staging-checklist.md).
-4. Review security and operational controls before enabling any live automation.
+## Try it in 60 seconds
 
-All example names, scores and records in the demo are fictional. A real operations dashboard remains authenticated and its data is read-only.
+Open the public demo, filter and sort the fictional member records, then run the eight Workflow Scenario Lab checks. The lab is a deterministic browser simulation, not a live provider test. The real deployment is separate: its dashboard is authenticated, uses real PostgreSQL data, and never shares personal data with portfolio visitors.
 
-The **Workflow scenario lab** runs eight deterministic, illustrative outcomes in the browser: new member analysis, duplicate replay, invalid scoring, confirmed CRM, duplicate CRM, uncertain provider timeout and blocked retries. Reset clears session-only state. These examples are distinct from the actual integration tests and do not call external providers. Build a public static preview with `npm run build:demo`; only the generated `public-demo/` directory contains public fixture data. Never publish a private database-backed dashboard.
+## Core capabilities
+
+- Slack Bolt Socket Mode, gated events and private `/analyze` commands for allowlisted operators.
+- LangChain + Groq GPT-OSS 120B, bounded inference, strict structured-output validation and no member name/email sent to the model.
+- PostgreSQL persistence, advisory locks, duplicate prevention, transaction-based migration and durable action claims.
+- Authenticated responsive dashboard with live 30-second refresh, interactive filters, sorting, risk/CRM state and production QA evidence.
+- Operator-reviewed Google Sheets CRM, RAW values, explicit delivery tracking and uncertain-result reconciliation rather than blind retry.
+- Optional consent-gated DM, internal alerts, digests and reminders; automation defaults to off.
+- A separate synthetic production QA tab and durable QA audit claims that do not modify real member or CRM records.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-  S[Slack Socket Mode] --> G{Event opt-in / operator gate}
-  G -->|authorized| Q[Bounded serial work queue]
-  G -->|denied| X[No action]
-  Q --> D{Recent analysis / DB lock}
-  D -->|duplicate| X
-  D -->|new| R[Optional allowlisted HTTPS research]
-  R --> A[Groq via LangChain]
-  A --> V{JSON schema valid?}
-  V -->|no| M[Manual review; no external action]
-  V -->|yes| P[(PostgreSQL analysis)]
-  P --> H[Private dashboard and Slack operator review]
-  H --> C{Authorized CRM action}
-  C -->|claim acquired| W[Google Sheets RAW write]
-  C -->|already claimed| X
-  P --> E{Optional action / consent}
-  E -->|opted in| K[Provider confirmation]
-  K -->|confirmed| T[Persist success]
-  K -->|uncertain| U[Manual reconciliation]
-  F[Fixed fictional fixture] --> I[Standalone public demo]
+  S[Slack Socket Mode] --> G{Operator / consent gate}
+  G -->|Authorized| Q[Bounded queue]
+  G -->|Denied| X[No action]
+  Q --> A[Groq structured output]
+  A --> V{Validate schema}
+  V -->|Valid| P[(PostgreSQL)]
+  V -->|Invalid| X
+  P --> D[Private dashboard]
+  P --> H[Private operator review]
+  H --> C{Atomic CRM claim}
+  C --> W[Google Sheets RAW write]
+  C --> U[Manual reconciliation if uncertain]
+  F[Fictional fixtures] --> M[Public static demo]
+  T[One-time production QA] --> P
+  T --> W
 ```
 
-## Architecture
-- Slack Socket Mode receives join events and commands; an opt-in event gate and serial queue constrain processing.
-- Manual `/analyze @U...` runs in a verified private, non-external-shared operations channel for allowlisted operators only.
-- Optional company research accepts exact explicitly approved HTTPS domains, does not follow redirects, and rejects nonpublic IPv4 destinations. No identity matching by name.
-- AI output undergoes strict schema validation; input excludes member names and email addresses from the model call. Invalid output fails closed.
-- PostgreSQL saves analyses and provides per-member transaction-scoped advisory locking, duplicate prevention, and action claims.
-- Operations Studio requires a secret token, renders HTML escaped server-side, contains no third-party assets or email addresses, and supports keyboard-accessible search, sort, score/status filters, chart selectors, and review/CRM indicators.
-- Google Sheets CRM is a manual operator action using saved record IDs and RAW cell writes. An uncertain delivery stays pending/uncertain; reconcile manually.
-- Autonomous internal sales alerts and member DMs are opt-in. A DM additionally requires a specific consented Slack user ID and HTTPS trial URL.
-- Digest and follow-up reminders are opt-in at 09:00 Asia/Kolkata. Follow-ups distinguish claimed from confirmed notifications.
+## Verification and rollout status
 
-## Local installation and offline tests
+| Capability | Evidence |
+| --- | --- |
+| Automated regression tests | 34 local tests, including security, QA and interactive dashboard |
+| PostgreSQL integration | Real disposable PostgreSQL migrations, concurrency and durable claims |
+| Production database | Verified backup snapshot, additive six-column migration, original rows preserved |
+| Live Groq, PostgreSQL, Slack | Real model inference, secure database read, verified owner DM in Slack history |
+| Google Sheets | Real metadata read verified; separate synthetic write/readback check available |
+| Operations channel | Verified private workspace channel with owner and installed application |
+| Manual production mode | Running after validated private channel and database migration; automation off |
+| Email | Optional HTTPS integration implemented; verified sender and API key required |
+
+The live QA evidence is privately visible in the operations dashboard. A passing simulated test does not prove provider delivery. Never publish private production data or claim an unverified result.
+
+## Run locally
+
 Node.js 24 is the tested runtime. Use the committed lockfile.
 
 ```bash
 npm ci
 npm test
+npm run demo
 ```
 
-Offline tests use synthetic Slack users, stubbed provider calls, a fake DB and a localhost HTTP server. They do not require real tokens, real member data, or a running database. The default test suite does not execute `testdb.js`. The integration suite refuses non-local/non-test database URLs and requires an empty disposable database.
+Visit `http://127.0.0.1:3000/demo`. `npm run build:demo` generates the public static fixture. For real PostgreSQL integration tests use an empty disposable loopback database with a name starting `slack_agent_test_`, then run `npm run test:postgres` with `SLACK_AGENT_TEST_DATABASE_URI`. Full instructions: [staging checklist](docs/staging-checklist.md).
 
-## Configuration
+## Configure and operate
 
-Copy `.env.example` to an ignored `.env` only in an isolated local environment. For deployment, set secrets directly in the hosting platform. Never add actual tokens or keys to GitHub, logs or chat.
+Start from [.env.example](.env.example). Put actual keys in the hosting secret configuration, never a committed file, screenshot or chat. Hosted PostgreSQL requires verified TLS. Dashboard access requires a random 32+ character token. Slack operations require a private non-external-shared channel, bot membership and a verified operator allowlist.
 
-| Variable | Purpose |
-|---|---|
-| SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, SLACK_APP_TOKEN | Your **application's** staging Slack credentials (not a ChatGPT Slack connector) |
-| SLACK_PRIVATE_CHANNEL_ID | Private internal operations channel that the app bot has joined |
-| SLACK_OPERATOR_IDS | Comma-separated verified Slack operator IDs; blank denies commands and CRM actions |
-| GROQ_API_KEY, GROQ_MODEL | Staging AI provider key/model |
-| DATABASE_URI, DB_SSL_ENABLED | PostgreSQL connection; remote DB requires verified TLS; local loopback can explicitly disable TLS |
-| DASHBOARD_TOKEN | Random secret at least 32 characters. Authenticate via Authorization: Bearer or HTTP Basic user admin and token password. Use HTTPS. Unset means dashboard unavailable |
-| MEMBER_ANALYSIS_ENABLED, CHANNEL_NOTIFICATIONS_ENABLED | Enable only after approving workspace/data policy; false by default |
-| RESEARCH_ENABLED, RESEARCH_ALLOWED_DOMAINS | Explicit company website allowlist; off by default |
-| AUTO_ENABLED, AUTO_DM_ENABLED, SLACK_DM_OPT_IN_USER_IDS, AUTO_DM_TRIAL_URL | Optional automatic internal review alerts and separately consented member DMs; false/empty defaults |
-| AUTO_DM_THRESHOLD, SALES_TAG_THRESHOLD | Integers 0–100, sales threshold must not exceed DM threshold |
-| GOOGLE_CREDENTIALS, GOOGLE_SHEET_ID | Optional staging Google Sheets service-account credential and spreadsheet ID |
-| DIGEST_ENABLED, FOLLOW_UP_ENABLED | Optional scheduled internal reports; false by default |
-| DEMO_ENABLED | Opt-in public synthetic-only demo route in agent mode; standalone npm run demo needs no live credentials |
-| COMPANY_NAME, COMPANY_PRODUCT, PORT, NODE_ENV | Application configuration |
+- `GET /health`: process liveness; `GET /ready`: bounded DB readiness.
+- Authenticated `GET /status`: aggregate metrics and mode; `GET /dashboard`: private reporting.
+- Authenticated `POST /ops/self-test` with `X-Agent-Check: run`: fixed provider check, five-minute cooldown, no member/CRM records created. Optional owner email needs a verified sender and Resend API key.
+- `PRODUCTION_QA_RUN_ID`: explicit one-time operator-configured QA run, atomically claimed in PostgreSQL; creates a separate fictional sheet tab if absent, verifies exact readback, and posts one labeled private Slack QA message. Replays do not resend; never overwrite an existing test tab with unexpected contents.
 
-`/health` is HTTP liveness. `/ready` checks startup/drain status and runs a bounded database probe. Authenticated `/status` exposes only aggregate queue counters, not secrets or personal records. Neither proves every external credential is valid. The public development analysis endpoint has been removed.
+See [operations runbook](docs/operations-runbook.md) for configuration, safe rollout, credential handling, backup and rollback. Do not enable autonomous member actions or bulk outreach without appropriate consent and per-feature verification.
 
-## Staging and rollout checklist
-1. Create a dedicated test workspace/channel, isolated PostgreSQL database, optional test spreadsheet and staging Groq key. Do not copy production member data.
-2. Verify Slack app scopes for socket mode, users.info, conversations.info, private channel messaging, and conversations.open if using opt-in DMs. Verify that the Slack bot belongs to the private channel. Run a redacted credential/readiness check; never log a token or connection string.
-3. Back up the intended database, inspect schema and exercise migrations on a disposable DB first. Confirm timestamp timezone convention and pooled connection compatibility.
-4. Keep events, research, auto-actions, digest, follow-ups disabled until testing demonstrates intended behavior. Confirm dashboard authentication and no external assets.
-5. Test fake events, Slack rejection, provider timeouts, repeated deliveries, CRM claim states, ignored review, and backup/rollback. Reconcile uncertain delivery states manually rather than auto-retrying.
-6. Review the branch and explicitly approve deployment only once staging succeeds; do not enable automatic DM without recorded consent.
+## Roadmap
 
-## Remaining work
-- Real provider staging Slack/Groq/Sheets contract tests (credentials and dedicated workspace/sheet required); actual local PostgreSQL regression is implemented.
-- Data retention and deletion policy, role/timezone migration, per-workspace tenancy if needed, and explicit operator reconciliation UI.
-- Credential status and production host health must be verified separately. No deployment is implied by a passing offline test.
+- Consent, retention and deletion governance plus operator reconciliation UI.
+- Source-grounded workspace Q&A with permission-aware retrieval.
+- Durable observability, provider latencies and AI usage limits.
+- Verified transactional email, monitoring, and containerized deploy workflow.
 
-Developed by Vijay Kumar — [GitHub](https://github.com/Vijay07012006).
-
-## Live production operations rollout
-
-Set `PRODUCTION_READ_ONLY=true` for an initial rollout against an existing database: startup probes the existing member table but does not migrate it; member events, CRM actions and automatic/scheduled writes are disabled. The private dashboard reads the actual database, including legacy schemas; it refreshes every 30 seconds while visible, retains the current filters, and labels refresh failures. A protected, explicitly triggered integration check verifies a database read, a real Groq request using fictional input, Sheets metadata read (when configured), and posts a single labeled message to the verified private Slack operations channel. Checks have a five-minute process cooldown; no member or CRM row is created. Optional email requires the service's Resend credentials and verified sender (`RESEND_API_KEY`, `ALERT_EMAIL_FROM`, `ALERT_EMAIL_TO`); an email acceptance is not proof of mailbox delivery. The test button never accepts arbitrary messages or recipients. Do not switch off read-only mode before verifying the production database backup and reviewing the write gates and consent policy.
-
-During read-only rollout Slack channel verification failure does not prevent real database reporting. `PRODUCTION_CHECK_USER_ID` can identify the consented owner (must also appear in `SLACK_OPERATOR_IDS`) for a labeled test DM; production member notifications still require a verified private operations channel.
-
-Groq defaults to `openai/gpt-oss-120b`, replacing the discontinued free-tier Llama 3.3 model. Provider JSON-object mode is enabled and completion tokens are capped. The owner test notification uses Slack's documented user-ID App Home destination, not a public channel.
+Developed by **Vijay Kumar** · [GitHub](https://github.com/Vijay07012006)
