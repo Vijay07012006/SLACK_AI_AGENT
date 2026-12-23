@@ -128,3 +128,4 @@ main{max-width:1400px;margin:0 auto;padding:30px 28px 22px}.hero{display:flex;al
 @media(max-width:820px){.action-row{grid-template-columns:1fr auto}.action-decisions{grid-column:1/-1}.action-plan{align-items:flex-start;flex-wrap:wrap}}
 @media(max-width:520px){.action-row{grid-template-columns:1fr}.action-toolbar{align-items:flex-start;flex-wrap:wrap}.action-plan .reset,.action-toolbar .reset{width:100%}.action-decisions>*{flex:1}.action-row .check-badge{justify-self:start}}
 .action-center button:disabled{opacity:.55;cursor:not-allowed}
+.action-execution{grid-column:1/-1;padding:10px 0 0;border-top:1px solid #e1e6eb;display:grid;gap:6px}.action-execution p{margin:0;font-size:12px}.action-execution button{justify-self:start;white-space:normal}
