@@ -47,6 +47,54 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
   assert.equal((await p.query('SELECT COUNT(*)::int AS count FROM member_analyses')).rows[0].count,1);
   assert.equal((await p.query('SELECT COUNT(*)::int AS count FROM operations_qa_runs')).rows[0].count,0);
   assert.equal((await p.query("SELECT COUNT(*)::int AS count FROM operations_action_proposals WHERE state='pending'")).rows[0].count,0);
+  // Separate explicit execution permission: prior approval alone never queues.
+  const {createOperationsExecutionStore,runReadOnlyDiagnostic}=await import('../src/services/operations-executions.js');
+  const execution=createOperationsExecutionStore(p);
+  assert.equal((await p.query('SELECT COUNT(*)::int AS count FROM operations_action_executions')).rows[0].count,0);
+  assert.equal(await execution.enqueue(expired.day),false);
+  // Even a genuinely approved historical plan cannot begin after its original expiry.
+  await p.query("UPDATE operations_action_proposals SET state='approved',decided_at=created_at+INTERVAL '1 minute' WHERE proposal_day=$1::date",[expired.day]);
+  assert.equal(await execution.enqueue(expired.day),false);
+
+  // Controlled fixture adjustment after prior conflicting-decision invariant:
+  // this disposable same-day row is the explicit approved-plan test case.
+  await p.query("UPDATE operations_action_proposals SET state='approved',decided_at=clock_timestamp() WHERE proposal_day=$1::date",[today]);
+  const enqueues=await Promise.all(Array.from({length:8},()=>execution.enqueue(today)));
+  assert.equal(enqueues.filter(Boolean).length,1);assert.equal((await execution.get(today)).state,'queued');
+  const claims=await Promise.all(Array.from({length:8},()=>execution.claim(today,0)));
+  const first=claims.find(Boolean);assert.equal(claims.filter(Boolean).length,1);assert.equal(first.attempts,1);
+  // Process crash/expiring lease simulation on disposable DB only.
+  await p.query("UPDATE operations_action_executions SET lease_until=clock_timestamp()-INTERVAL '1 second' WHERE proposal_day=$1::date",[today]);
+  const restarted=createOperationsExecutionStore(p);
+  assert.equal((await restarted.get(today)).state,'recoverable');assert.equal(await restarted.claim(today,0),null);
+  const recovered=await restarted.claim(today,1);assert.ok(recovered);assert.equal(recovered.attempts,2);
+  const evidence=await runReadOnlyDiagnostic(p);assert.deepEqual(evidence,{historyStatus:'none',historyCount:0,pendingCount:0,reviewCount:0});
+  assert.equal(await execution.settle(first,evidence),false);assert.equal(await restarted.settle(recovered,evidence),true);
+  assert.equal((await restarted.get(today)).state,'completed');assert.equal((await restarted.get(today)).attempts,2);
+  assert.equal(await restarted.enqueue(today),false);assert.equal(await restarted.claim(today,1),null);
+  assert.equal(await restarted.settle(recovered,evidence),false);
+  const exposed=(await store.list()).proposals.find(row=>row.day===today);
+  assert.equal(exposed.execution.state,'completed');assert.equal(exposed.execution.historyCount,0);
+  assert.doesNotMatch(JSON.stringify(exposed),/claim_token|claimToken/);
+  // Reset only this disposable execution fixture to exercise terminal failure.
+  // Production exposes no deletion/reset endpoint.
+  await p.query('DELETE FROM operations_action_executions WHERE proposal_day=$1::date',[today]);
+  assert.equal(await execution.enqueue(today),true);
+  const failedFirst=await execution.claim(today,0);assert.ok(failedFirst);
+  assert.equal(await execution.settle(failedFirst,null),true);
+  assert.equal((await execution.get(today)).state,'queued');
+  assert.equal(await execution.enqueue(today),false);
+  assert.equal(await execution.claim(today,0),null);
+  const failedLast=await execution.claim(today,1);assert.ok(failedLast);
+  assert.equal(await execution.settle(failedLast,null),true);
+  assert.equal((await execution.get(today)).state,'failed');
+  assert.equal(await execution.claim(today,1),null);
+  assert.equal(await execution.claim(today,2),null);
+
+  assert.equal((await p.query('SELECT COUNT(*)::int AS count FROM durable_jobs')).rows[0].count,0);
+  assert.equal((await p.query('SELECT COUNT(*)::int AS count FROM member_analyses')).rows[0].count,1);
+  assert.equal((await p.query('SELECT COUNT(*)::int AS count FROM operations_qa_runs')).rows[0].count,0);
+
  }
 
  // Durable session state and role login budget, real isolated PostgreSQL.

@@ -131,7 +131,9 @@
   const actionDialog=document.getElementById('action-dialog'),actionCancel=document.getElementById('action-cancel'),actionConfirm=document.getElementById('action-confirm'),description=document.getElementById('action-dialog-description');
   let snapshot=null,selected=null,loading=false,mutating=false,revision=0,previousFocus=null;
   const statuses=new Set(['pending','approved','rejected','expired']);
-  const labels={pending:'Pending approval',approved:'Approved plan · not executed',rejected:'Rejected · not executed',expired:'Expired · not executed'};
+  const labels={pending:'Pending approval',approved:'Approved plan',rejected:'Rejected · not executed',expired:'Expired · not executed'};
+  const executionLabels={queued:'Queued · manual resume',running:'Running · lease active',recoverable:'Lease expired · manual resume',completed:'Completed · read-only diagnostic',failed:'Failed · attempts exhausted',expired:'Execution authorization expired'};
+  const evidenceLabels={none:'No recorded claims',no_finished:'No valid finished claim',recent:'Latest finished evidence within 24 hours',stale:'Latest finished evidence older than 24 hours'};
   const validDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&value>='2000-01-01'&&value<='9999-12-31'&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
   const validTime=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)&&Number.isFinite(Date.parse(value));
   const displayTime=value=>new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'}).format(new Date(value))+' IST';
@@ -141,9 +143,13 @@
   function targetValid(target){
    if(!snapshot||!target||!validDay(target.day))return false;
    if(target.operation==='propose')return target.day===snapshot.today&&!snapshot.proposals.some(p=>p.day===snapshot.today||p.state==='pending');
-   return ['approve','reject'].includes(target.operation)&&snapshot.proposals.some(p=>p.day===target.day&&p.state==='pending');
+   const plan=snapshot.proposals.find(p=>p.day===target.day);
+   if(!plan)return false;
+   if(target.operation==='execute')return plan.state==='approved'&&plan.executionEligible===true&&plan.execution===null;
+   if(target.operation==='resume')return plan.executionEligible===true&&['queued','recoverable'].includes(plan.execution?.state)&&plan.execution.attempts===target.attempt&&target.attempt<2;
+   return ['approve','reject'].includes(target.operation)&&plan.state==='pending';
   }
-  function choose(target,source){if(loading||mutating||!targetValid(target)||actionDialog.open)return;selected=target;previousFocus=source;description.textContent=(target.operation==='propose'?'Create a pending plan for ':target.operation==='approve'?'Approve the proposed plan for ':'Reject the proposed plan for ')+target.day+' UTC. This records your choice only. No integration check, notification or provider request is made.';actionDialog.showModal();actionCancel.focus();}
+  function choose(target,source){if(loading||mutating||!targetValid(target)||actionDialog.open)return;selected=target;previousFocus=source;actionConfirm.textContent=target.operation==='execute'?'Run read-only diagnostic':target.operation==='resume'?'Resume read-only diagnostic':'Record decision';const title=document.getElementById('action-dialog-title');if(title)title.textContent=['execute','resume'].includes(target.operation)?'Confirm read-only execution':'Confirm operational decision';description.textContent=['execute','resume'].includes(target.operation)?(target.operation==='execute'?'Execute':'Resume')+' the approved '+target.day+' UTC plan. This runs only database reachability (SELECT 1) and the latest 20 recorded integration-check statuses. It records a bounded result and uses at most two manual read-only attempts before the original approval expires. No Slack/email, provider probe, member/CRM query or automatic retry.':(target.operation==='propose'?'Create a pending plan for ':target.operation==='approve'?'Approve the proposed plan for ':'Reject the proposed plan for ')+target.day+' UTC. This records your choice only. No diagnostic runs until you separately confirm execution.';actionDialog.showModal();actionCancel.focus();}
   function paint(data,message){
    snapshot=data;
    if(selected&&!targetValid(selected)){selected=null;if(actionDialog.open)actionDialog.close();}
@@ -155,6 +161,20 @@
     text.append(element('strong','Future integration check · '+item.day+' UTC'),element('p','Created '+displayTime(item.createdAt)+' · Expires '+displayTime(item.expiresAt),'muted'));
     const badge=element('span',labels[item.state],'check-badge');badge.dataset.tone=item.state==='pending'?'caution':item.state==='approved'?'success':'neutral';
     row.append(text,badge);
+    if(item.state==='approved'){
+     const execution=item.execution;
+     const executionBox=element('div','','action-execution');
+     executionBox.append(element('strong','Execution · '+(execution?executionLabels[execution.state]:'Not authorized or executed')));
+     if(execution){
+      executionBox.append(element('p','Authorized '+displayTime(execution.authorizedAt)+' · Attempts '+execution.attempts+' / 2'+(execution.finishedAt?' · Finished '+displayTime(execution.finishedAt):''),'muted'));
+      if(execution.state==='completed')executionBox.append(element('p','Database read passed. '+evidenceLabels[execution.historyStatus]+' · '+execution.historyCount+' bounded claims, '+execution.pendingCount+' pending, '+execution.reviewCount+' need review. This is historical evidence, not current provider or receipt verification.','muted'));
+     }
+     const target=execution?{day:item.day,operation:'resume',attempt:execution.attempts}:{day:item.day,operation:'execute'};
+     if(targetValid(target)){
+      const button=element('button',execution?'Resume read-only diagnostic':'Execute read-only diagnostic','check-primary');button.type='button';button.disabled=loading||mutating;button.addEventListener('click',()=>choose(target,button));executionBox.append(button);
+     }else if(!execution&&!item.executionEligible)executionBox.append(element('p','Original approval expired; no execution may start.','muted'));
+     row.append(executionBox);
+    }
     if(item.state==='pending'){
      const group=element('div','','action-decisions');
      for(const [operation,label] of [['approve','Approve plan'],['reject','Reject plan']]){
@@ -167,7 +187,15 @@
   }
   function validate(data){
    if(!validDay(data?.today)||!Array.isArray(data.proposals)||data.proposals.length>30||new Set(data.proposals.map(p=>p?.day)).size!==data.proposals.length||data.proposals.some(p=>!validDay(p?.day)||p.day>data.today||!statuses.has(p.state)||!validTime(p.createdAt)||!validTime(p.expiresAt)||p.expiresAt<p.createdAt))return null;
-   if(data.proposals.filter(p=>p.state==='pending').length>1)return null;return data;
+   if(data.proposals.filter(p=>p.state==='pending').length>1)return null;
+   for(const p of data.proposals){
+    if(typeof p.executionEligible!=='boolean'||(p.executionEligible&&p.state!=='approved'))return null;
+    const e=p.execution;if(e===null)continue;
+    if(!e||p.state!=='approved'||!Object.hasOwn(executionLabels,e.state)||!Number.isInteger(e.attempts)||e.attempts<0||e.attempts>2||!validTime(e.authorizedAt)||(e.finishedAt!==null&&!validTime(e.finishedAt)))return null;
+    if(e.state==='completed'){
+     if(!validTime(e.finishedAt)||!Object.hasOwn(evidenceLabels,e.historyStatus)||![e.historyCount,e.pendingCount,e.reviewCount].every(n=>Number.isInteger(n)&&n>=0&&n<=20)||e.pendingCount+e.reviewCount>e.historyCount)return null;
+    }else if([e.historyStatus,e.historyCount,e.pendingCount,e.reviewCount].some(v=>v!==null))return null;
+   }return data;
   }
   function locked(response){
    if(authExpired(response))return lockSession();
@@ -186,7 +214,7 @@
     const raw=await response.text();if(raw.length>16384)throw Error('Unexpected data');
     const data=validate(JSON.parse(raw));if(!data)throw Error('Unexpected data');
     if(epoch!==visibilityEpoch||sessionEnding)return;
-    loading=false;paint(data,message??'Recorded proposals updated. No execution is scheduled.');
+    loading=false;paint(data,message??'Recorded proposals updated. No background execution is scheduled.');
    }catch{if(epoch===visibilityEpoch&&!sessionEnding)clearActions('Action Center unavailable. Verify service readiness; no action was taken.');}
    finally{loading=false;reload.disabled=false;if(!sessionEnding&&epoch!==visibilityEpoch&&!document.hidden)void loadActions();}
   };
@@ -199,14 +227,16 @@
    mutating=true;revision++;actionConfirm.disabled=true;propose.disabled=true;reload.disabled=true;list.querySelectorAll('button').forEach(button=>button.disabled=true);actionDialog.close();
    const epoch=visibilityEpoch;let message='Decision not confirmed. Refresh records before deciding again.';
    try{
-    const path='/ops/actions/'+target.day+'/'+target.operation;
-    const response=await fetch(path,{method:'POST',headers:{'X-Agent-Action':'review'},credentials:'same-origin',redirect:'manual',signal:AbortSignal.timeout(12000)});
+    const execution=['execute','resume'].includes(target.operation);
+    const path=execution?'/ops/executions/'+target.day+'/'+target.operation+(target.operation==='resume'?'/'+target.attempt:''):'/ops/actions/'+target.day+'/'+target.operation;
+    const response=await fetch(path,{method:'POST',headers:execution?{'X-Agent-Execution':'confirm-read-only'}:{'X-Agent-Action':'review'},credentials:'same-origin',redirect:'manual',signal:AbortSignal.timeout(execution?25000:12000)});
     if(epoch!==visibilityEpoch||sessionEnding)return;
     if(locked(response))return;
     if(response.redirected||response.url!==location.origin+path||!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??''))throw Error('Unexpected response');
     const raw=await response.text();if(raw.length>1024)throw Error('Unexpected response');
     const result=JSON.parse(raw);
-    if(response.ok&&statuses.has(result?.status))message=labels[result.status]+'. No execution was scheduled.';
+    if(response.ok&&execution&&Object.hasOwn(executionLabels,result?.status))message=executionLabels[result.status]+'. No external provider or receipt check.';
+    else if(response.ok&&!execution&&statuses.has(result?.status))message=labels[result.status]+'. No execution was scheduled.';
     else if(response.status===409)message='Plan changed, expired or is unavailable for this decision. Review current records.';
     else if(response.status===429)message='Action cooldown active. Review current records before another decision.';
    }catch{}

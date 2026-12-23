@@ -1,4 +1,5 @@
 import {hasDuplicateHeader} from './safety.service.js';
+import {initOperationsExecutions,executionProjection,normalizeExecution,createOperationsExecutionStore,executeAuthorizedWorkflow} from './operations-executions.js';
 
 const TABLE='operations_action_proposals';
 const DAY="(clock_timestamp() AT TIME ZONE 'UTC')::date";
@@ -23,6 +24,7 @@ export async function initOperationsActions(client){
  // Expired pending rows become terminal on next explicit mutation. The partial
  // index provides an independent database fence against two pending plans.
  await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_operations_action_single_pending ON ${TABLE} ((1)) WHERE state='pending'`);
+ await initOperationsExecutions(client);
 }
 const query=(client,text,values=[])=>client.query({text,values,query_timeout:3000});
 const currentState="CASE WHEN state='pending' AND expires_at<=clock_timestamp() THEN 'expired' ELSE state END";
@@ -32,7 +34,7 @@ const projection=`to_char(proposal_day,'YYYY-MM-DD') AS day,${currentState} AS s
 const validTimestamp=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)&&Number.isFinite(Date.parse(value));
 function normalizeRow(row){
  if(!validActionDay(row?.day)||!states.has(row?.state)||!validTimestamp(row?.createdAt)||!validTimestamp(row?.expiresAt))throw Error('Invalid action status');
- return {day:row.day,state:row.state,createdAt:row.createdAt,expiresAt:row.expiresAt};
+ return {day:row.day,state:row.state,createdAt:row.createdAt,expiresAt:row.expiresAt,executionEligible:row.executionEligible===true,execution:normalizeExecution(row.execution)};
 }
 export function createOperationsActionStore(pool){
  async function transaction(work){
@@ -54,7 +56,8 @@ export function createOperationsActionStore(pool){
   async list(){
    const q=await query(pool,`SELECT to_char(${DAY},'YYYY-MM-DD') AS today,
     COALESCE((SELECT jsonb_agg(p ORDER BY p.day DESC) FROM (
-     SELECT ${projection} FROM ${TABLE} WHERE proposal_day>=${DAY}-29 ORDER BY proposal_day DESC LIMIT 30
+     SELECT ${projection},(p.state='approved' AND p.expires_at>clock_timestamp()+INTERVAL '10 seconds') AS "executionEligible",
+     (SELECT ${executionProjection} FROM operations_action_executions WHERE proposal_day=p.proposal_day) AS execution FROM ${TABLE} p WHERE proposal_day>=${DAY}-29 ORDER BY proposal_day DESC LIMIT 30
     ) p),'[]'::jsonb) AS proposals`);
    const row=q.rows[0];if(!validActionDay(row?.today)||!Array.isArray(row.proposals)||row.proposals.length>30)throw Error('Action status unavailable');
    return {today:row.today,proposals:row.proposals.map(normalizeRow)};
@@ -90,6 +93,7 @@ export function createOperationsActionStore(pool){
 const isSessionOwner=req=>req.dashboardSession===true&&req.dashboardRole==='owner';
 export function registerOperationsActions(app,agent,auth,originGuard){
  const store=agent.operationsActionStore??createOperationsActionStore(agent.pool);
+ const executions=agent.operationsExecutionStore??createOperationsExecutionStore(agent.pool);
  const ready=()=>agent.ready===true&&agent.stopping!==true&&agent.readOnly===false;
  const deny=(req,res,next)=>{if(!isSessionOwner(req))return res.sendStatus(403);if(!ready())return res.status(503).json({status:'unavailable'});next();};
  // No body/query is used by any action. Fixed path and UTC date are the only
@@ -101,6 +105,29 @@ export function registerOperationsActions(app,agent,auth,originGuard){
   if(!validActionDay(req.params.day)||(!['propose','approve','reject'].includes(req.params.operation)))return res.status(400).json({status:'invalid'});
   next();
  };
+ // Separate route/header/confirmation from proposal review. No body, query,
+ // provider name, destination or job selection beyond fixed plan/attempt.
+ let executionInFlight=false,lastExecution=-Infinity;
+ const executionGate=(req,res,next)=>{
+  if(req.get('x-agent-execution')!=='confirm-read-only'||hasDuplicateHeader(req,'x-agent-execution')||
+    req.get('transfer-encoding')!==undefined||(req.get('content-length')!==undefined&&req.get('content-length')!=='0')||
+    Object.keys(req.query??{}).length!==0)return res.sendStatus(403);
+  if(!validActionDay(req.params.day)||(req.params.attempt!==undefined&&!['0','1'].includes(req.params.attempt)))return res.status(400).json({status:'invalid'});
+  next();
+ };
+ const execute=async(req,res)=>{
+  const now=performance.now();if(executionInFlight||now-lastExecution<1000)return res.status(429).json({status:'cooldown'});
+  executionInFlight=true;lastExecution=now;
+  try{
+   const initial=req.params.attempt===undefined;
+   const result=await executeAuthorizedWorkflow(executions,agent.pool,req.params.day,initial?0:Number(req.params.attempt),{initial,stillReady:ready});
+   const status=result?.status;
+   return res.status(status==='conflict'||status==='expired'?409:status==='unavailable'?503:200).json({status:['queued','running','recoverable','completed','failed','expired','conflict'].includes(status)?status:'unavailable'});
+  }catch{return res.status(503).json({status:'unavailable'});}
+  finally{executionInFlight=false;}
+ };
+ app.post('/ops/executions/:day/execute',originGuard,auth,deny,executionGate,execute);
+ app.post('/ops/executions/:day/resume/:attempt',originGuard,auth,deny,executionGate,execute);
  let inFlight=false,last=-Infinity;
  app.get('/ops/actions',auth,deny,async(req,res)=>{
   if(Object.keys(req.query??{}).length!==0)return res.status(400).json({status:'invalid'});

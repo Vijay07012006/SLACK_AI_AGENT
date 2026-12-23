@@ -122,3 +122,7 @@ The authenticated owner dashboard shows the retained aggregate count, bounded di
 ### Human-approved Operations Action Center (candidate)
 
 An owner browser session can create a fixed future-integration-check plan and explicitly approve or reject it. Approved means **not executed**; no provider call, automatic retry, arbitrary destination, member data or outreach. One UTC-day proposal, 24-hour expiry, durable concurrency/replay bounds and 30-day retention of the new table only. [Workflow, safeguards, migration and rollback](docs/operations-action-center.md).
+
+### Phase 1: controlled workflow execution (candidate)
+
+A separate explicit owner execution confirmation creates one durable, lease-fenced read-only database diagnostic per eligible approved plan. It checks actual PostgreSQL reachability and existing bounded historical diagnostic evidence only. Manual resume uses exact attempt fencing; no automatic worker, retry, provider send, member-data access or new service. [Execution workflow, evidence limits, migration and recovery](docs/controlled-workflow-execution.md).
