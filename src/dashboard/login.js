@@ -8,7 +8,7 @@ const messages = Object.freeze({
 });
 
 export function loginHeaders(res,{passkeyEnabled=false}={}) {
-  res.set('Content-Security-Policy',"default-src 'none'; style-src 'self'; script-src "+(passkeyEnabled?"'self'":"'none'")+"; connect-src "+(passkeyEnabled?"'self'":"'none'")+"; img-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  res.set('Content-Security-Policy',"default-src 'none'; style-src 'self'; font-src 'self'; script-src "+(passkeyEnabled?"'self'":"'none'")+"; connect-src "+(passkeyEnabled?"'self'":"'none'")+"; img-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   res.set('Cache-Control','no-store');
   res.set('Pragma','no-cache');
   res.set('X-Content-Type-Options','nosniff');
