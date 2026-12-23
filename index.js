@@ -1,3 +1,4 @@
+import {registerWorkflowRoutes} from './src/services/workflow-engine.js';
 import {registerGithubReleaseWebhook,githubReleaseScope,readGithubReleaseEvidence,releaseEventConfig} from './src/services/github-release-events.js';
 import {createOptionalTenantRuntime,tenantAccessStatus} from './src/services/slack-tenant-identity.js';
 import { registerWorkspacePreferences,verifiedWorkspaceNamespace } from './src/services/workspace-preferences.js';
@@ -268,6 +269,7 @@ export class SlackAIAgent {
     registerOperationsActions(this.app,this,auth(),sessionMutationOrigin());
     const workspacePreferencesAvailable=registerWorkspacePreferences(this.app,this,auth(),express.json({limit:'512b',strict:true}));
     registerGithubReleaseWebhook(this.app,this,express.raw({type:'application/json',limit:'256kb',inflate:false}));
+    const workflowsAvailable=registerWorkflowRoutes(this.app,this,auth(),express.json({limit:'1kb',strict:true}));
     this.app.get("/demo",(_req,res)=>process.env.DEMO_ENABLED==="true"?dashboardHeaders(res).send(renderDashboard(demoDashboardView())):res.sendStatus(404));
 
     // Health check
@@ -330,7 +332,7 @@ export class SlackAIAgent {
         }
         await client.query('COMMIT');
         const securityStatus=buildSecurityCenterStatus(this,process.env,{dashboardReadSucceeded:true});
-        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected,securityStatus,githubRelease,observability:req.dashboardSession===true?observabilityFor(this).snapshot():null,passkeyEnabled:req.dashboardSession===true&&passkeysAvailable(),workspacePreferencesEnabled:req.dashboardSession===true&&workspacePreferencesAvailable()}));
+        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected,securityStatus,githubRelease,workflowsEnabled:req.dashboardSession===true&&workflowsAvailable(),observability:req.dashboardSession===true?observabilityFor(this).snapshot():null,passkeyEnabled:req.dashboardSession===true&&passkeysAvailable(),workspacePreferencesEnabled:req.dashboardSession===true&&workspacePreferencesAvailable()}));
       } catch (error) {
         if(client)try{await client.query('ROLLBACK');}catch{}
         res.status(500).send('Dashboard unavailable');

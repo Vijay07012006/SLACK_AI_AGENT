@@ -90,11 +90,12 @@ Start from [.env.example](.env.example) and the [operations runbook](docs/operat
 | [Workspace preferences](docs/workspace-preferences.md) | Scoped settings, explicit save and database policy |
 | [Workspace authorization](docs/tenant-access.md) | Role matrix, isolated tenant access and opt-in verified owner check |
 | [GitHub release evidence](docs/github-release-events.md) | Optional signed CI event history, durable replay protection and safe activation |
+| [Durable workflow engine](docs/durable-workflows.md) | Versioned read-only steps, approval, due times and fenced recovery |
 | [Operator runbook](docs/operations-runbook.md) | Configuration, rollout, verification and rollback |
 | [Portfolio case study](docs/portfolio-case-study.md) | Fictional demonstration and interview discussion |
 
 ## Current scope
 
-Single-workspace prototype with bounded, manual workflows, workspace-scoped UI preferences and optional passkeys (not enforced MFA). Preference separation uses explicit SQL; the RLS policy is tested with an isolated ordinary database role, not a verified production tenant boundary. No real-member profiling, outreach, production CRM writes, automated follow-ups or general-purpose model tool execution. An optional signed GitHub event ledger can record reviewed CI evidence once configured. Stored diagnostic outcomes are not current provider health; no always-on availability is promised. An isolated workspace authorization layer includes a separately provisioned, opt-in Slack identity check; the default deployment remains single-workspace, and multi-tenant onboarding and distribution are not enabled.
+Single-workspace prototype with bounded, manually executed durable multi-step workflows, workspace-scoped UI preferences and optional passkeys (not enforced MFA). Preference separation uses explicit SQL; the RLS policy is tested with an isolated ordinary database role, not a verified production tenant boundary. No real-member profiling, outreach, production CRM writes, automated follow-ups or general-purpose model tool execution. An optional signed GitHub event ledger can record reviewed CI evidence once configured. Stored diagnostic outcomes are not current provider health; no always-on availability is promised. An isolated workspace authorization layer includes a separately provisioned, opt-in Slack identity check; the default deployment remains single-workspace, and multi-tenant onboarding and distribution are not enabled.
 
 **Author:** [Vijay Kumar](https://github.com/Vijay07012006). AI-assisted engineering with documented decisions, tests and limitations. A repository-level license grant is not established by package metadata alone.

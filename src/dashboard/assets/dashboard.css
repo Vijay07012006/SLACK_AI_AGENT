@@ -295,3 +295,16 @@ footer span{max-width:100ch}
 .owner-console[data-workspace-density=compact] .action-plan,.owner-console[data-workspace-density=compact] .action-row{padding:12px}
 @media(max-width:700px){.workspace-preferences fieldset{grid-template-columns:repeat(2,minmax(0,1fr))}.workspace-preferences #workspace-preferences-save{grid-column:1/-1;width:100%}}
 @media(max-width:460px){.workspace-preferences fieldset{grid-template-columns:minmax(0,1fr)}}
+
+/* Owner workflow console: fluid, compact cards and explicit stage controls. */
+.workflow-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+.workflow-step{display:grid;gap:6px;min-width:0;padding:12px;border:1px solid var(--subtle);border-radius:8px;background:#f8fafc}
+.workflow-step span{font-size:12px;font-weight:650;color:#52617a}.workflow-step strong{font-size:14px;overflow-wrap:anywhere}
+.workflow-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:12px;border:0;padding:0;margin:12px 0;min-width:0}
+.workflow-form label{display:grid;gap:6px;font-size:13px;font-weight:650;min-width:0}
+.workflow-form input{width:100%;min-width:0;min-height:44px;padding:8px 10px;border:1px solid #cbd5e2;border-radius:8px;background:#fff;color:var(--ink);font:inherit}
+.workflow-card{min-width:0;border:1px solid var(--subtle);border-radius:8px;padding:14px;margin:10px 0;background:#fff}
+.workflow-card h3{margin:0;font-size:15px;overflow-wrap:anywhere}.workflow-step-results{padding-left:22px;margin:10px 0;font-size:13px;line-height:1.7}
+.workflow-card .action-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-start}
+.workflow-card .action-toolbar .reset{width:auto;max-width:100%;white-space:normal}
+@media(max-width:620px){.workflow-steps{grid-template-columns:minmax(0,1fr)}.workflow-form{grid-template-columns:minmax(0,1fr)}.workflow-form button{width:100%}.workflow-card .action-toolbar .reset{width:100%}}
