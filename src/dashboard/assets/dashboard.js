@@ -23,10 +23,10 @@
    if(!response.ok)throw Error('Refresh failed');
    const next=new DOMParser().parseFromString(await response.text(),'text/html');
    if(next.getElementById('main')?.dataset.live!=='true')throw Error('Unexpected data');
-   for(const sel of ['.metrics','.trend','#updated-at'])if(!next.querySelector(sel)||!document.querySelector(sel))throw Error('Unexpected data');
+   for(const sel of ['.metrics','.trend','#updated-at','#ops-evidence'])if(!next.querySelector(sel)||!document.querySelector(sel))throw Error('Unexpected data');
    const newRows=next.getElementById('member-rows');if(!newRows||!newRows.querySelector('#empty-row'))throw Error('Unexpected data');
    const newBuckets=Array.from(next.querySelectorAll('.bucket[data-filter]'));if(newBuckets.length!==buttons.length)throw Error('Unexpected data');
-   for(const sel of ['.metrics','.trend','#updated-at'])document.querySelector(sel).replaceWith(document.importNode(next.querySelector(sel),true));
+   for(const sel of ['.metrics','.trend','#updated-at','#ops-evidence'])document.querySelector(sel).replaceWith(document.importNode(next.querySelector(sel),true));
    for(const button of buttons){const match=newBuckets.find(x=>x.dataset.filter===button.dataset.filter);if(match)button.replaceChildren(...Array.from(match.childNodes).map(x=>document.importNode(x,true)));}
    for(const old of b.querySelectorAll('.member-row'))old.remove();for(const row of newRows.querySelectorAll('.member-row'))b.insertBefore(document.importNode(row,true),empty);
    rows=getRows();apply();refreshStatus.textContent='Live data refreshed successfully.';
