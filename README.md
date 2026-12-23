@@ -50,9 +50,9 @@ flowchart LR
 | Google Sheets | Real metadata read plus dedicated synthetic tab write/readback passed |
 | Operations channel | Verified private workspace channel and actual QA message delivery |
 | Manual production mode | Running after validated private channel and database migration; automation off |
-| Email | Optional HTTPS integration implemented; verified sender and API key required |
+| Email | Live owner-only integration-check email received on 23 December 2026, 05:19 UTC; SPF, DKIM and DMARC passed |
 
-The live QA evidence is privately visible in the operations dashboard. A passing simulated test does not prove provider delivery. Never publish private production data or claim an unverified result.
+A 23 December 2026, 05:19 UTC controlled production check verified PostgreSQL, Groq, Google Sheets read, Slack owner DM and transactional email delivery. No real member or CRM record was created or modified. The live QA evidence is privately visible in the operations dashboard. A passing simulated test does not prove provider delivery. Never publish private production data or claim an unverified result.
 
 ## Run locally
 
@@ -80,8 +80,11 @@ See [operations runbook](docs/operations-runbook.md) for configuration, safe rol
 ## Roadmap
 
 - Consent, retention and deletion governance plus operator reconciliation UI.
-- Source-grounded workspace Q&A with permission-aware retrieval.
+- Controlled live verification of optional, source-quoted private operational note retrieval.
 - Durable observability, provider latencies and AI usage limits.
-- Verified transactional email, monitoring, and containerized deploy workflow.
+- Continuous provider monitoring and containerized deployment workflow.
 
 Developed by **Vijay Kumar** · [GitHub](https://github.com/Vijay07012006)
+
+### Private operational note lookup (optional, disabled by default)
+Use `/analyze ask ...` to retrieve bounded, tagged operational notes from the verified private operations channel. Returns exact source-quoted evidence, not AI-generated claims; no profile analysis, external model calls or records are written. [Setup, scopes, safety and verification](docs/operations-qa.md).

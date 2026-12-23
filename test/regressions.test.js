@@ -95,9 +95,10 @@ test('dashboard access denies missing secret and unauthorized requests',async()=
 test('actual dashboard route authenticates before querying and escapes synthetic member data',async()=>{
   const old=process.env.DASHBOARD_TOKEN;process.env.DASHBOARD_TOKEN='d'.repeat(32);
   const agent=Object.create(SlackAIAgent.prototype);
-  agent.app=express();agent.thresholds={dm:85,sales:60};
-  let connected=0,released=0;
+  agent.app=express();agent.thresholds={dm:85,sales:60};agent.ready=true;agent.readOnly=false;
+  let connected=0,released=0,qaQueried=0;
   agent.pool={connect:async()=>{connected++;return {query:async sql=>{
+    if(sql.includes('operations_qa_runs')){assert(sql.includes("WHERE run_id NOT LIKE 'integration-check-%'"));qaQueried++;return {rows:[]};}
     if(sql.includes('ORDER BY analyzed_at DESC'))return {rows:[{member_name:'<script>alert(1)</script>',member_title:'<img src=x onerror=alert(1)>',fit_score:85,analyzed_at:new Date(),member_email:'secret@example.invalid'}]};
     if(sql.includes('AVG'))return {rows:[{avg:'85'}]};
     if(sql.includes('GROUP BY'))return {rows:[]};
@@ -116,7 +117,7 @@ test('actual dashboard route authenticates before querying and escapes synthetic
     assert(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
     assert(!html.includes('<script>'));assert(!html.includes('secret@example.invalid'));assert(!html.includes('https://cdn'));
     assert(response.headers.get('content-security-policy').includes("default-src 'none'"));
-    assert.equal(released,1);
+    assert.equal(released,1);assert.equal(qaQueried,1);
     assert.equal((await fetch(base+'/test/analyze-member',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({memberInfo:member})})).status,404);
   }finally{await new Promise(resolve=>server.close(resolve));if(old===undefined)delete process.env.DASHBOARD_TOKEN;else process.env.DASHBOARD_TOKEN=old;}
 });
