@@ -64,3 +64,5 @@ If unexpected writes, auth regression or wrong destination occurs, contain affec
 ## Portfolio evidence
 
 Share only synthetic demo screenshots, architecture, documented test commands, CI and non-identifying aggregate outcomes. Distinguish unit, integration, actual provider read, isolated QA write and confirmed delivery. Record historical provider evidence and the precise new release revision/test date separately; do not imply that PR #9 live receipts prove a later release.
+
+For bounded public GitHub CI evidence, use only the exact command `/analyze release` in the existing verified operations channel with the existing flag enabled. See [release intelligence](release-intelligence.md); no automatic polling or deployment is performed.

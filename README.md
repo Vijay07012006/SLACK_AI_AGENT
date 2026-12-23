@@ -43,7 +43,7 @@ flowchart LR
 | Capability | Evidence |
 | --- | --- |
 | Previous merged baseline ([PR #12](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/12)) | 188 offline regression tests and [four successful CI jobs](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51298094316) at commit `04bc4bcbf16f78c44382a3f39b5b5e4b6e02099c`; this does not prove a new live authenticated owner session or current provider availability. |
-| Current Security & Reliability Center candidate | Owner-only read-only status presentation and 193 local regression tests passed; exact integrated CI and deployment evidence remain separate gates. |
+| Merged Security & Reliability Center ([PR #13](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/13)) | Owner-only read-only status presentation; 193 local regression tests and [four green CI jobs](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51316219569). This does not prove current authenticated live behavior. |
 | Security-first candidate ([PR #10](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/10)) | 171 historical local regression tests, deterministic demo build, checksum-verified tracked secret scan and npm audit reporting zero vulnerabilities at that release. |
 | Automated regression tests (PR #9 baseline) | 161 local regression tests passed (101 deterministic safety fixtures; not a model-accuracy benchmark); CI gates and isolated PostgreSQL integration are tracked in GitHub Actions |
 | PostgreSQL integration | Real disposable PostgreSQL migrations, concurrency and durable claims |
@@ -100,3 +100,7 @@ Use `/analyze ask ...` to retrieve bounded, tagged operational notes from the ve
 ### Public documentation reference (bounded rollout)
 
 `/analyze docs help` offers a reviewed public repository documentation reference in the same verified operations channel. This candidate uses fixed public summaries/commit-pinned citations, not Slack history, a model or arbitrary web browsing. See [source and verification boundaries](docs/browser-session-security.md#public-project-documentation-lookup). Production live command evidence must be verified separately.
+
+### Public release intelligence (bounded rollout)
+
+`/analyze release` privately reports matching public main-push CI evidence for this fixed repository. No GitHub credentials or deployment actions; CI is not proof of production deployment or health. [Boundaries and operator verification](docs/release-intelligence.md).
