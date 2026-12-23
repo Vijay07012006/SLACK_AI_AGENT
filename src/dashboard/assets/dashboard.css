@@ -116,3 +116,15 @@ main{max-width:1400px;margin:0 auto;padding:30px 28px 22px}.hero{display:flex;al
 @media(max-width:520px){.owner-console main{padding:14px 12px}.owner-console .metrics{gap:8px}.owner-console .metric-value{font-size:22px}.owner-console .metric:last-child .metric-value{font-size:16px}.history-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.history-stat{min-height:62px}.timeline-track{grid-template-columns:repeat(auto-fill,minmax(44px,1fr))}.owner-console .panel-head .tag{white-space:normal}.owner-console .history-toolbar{align-items:flex-start;flex-wrap:wrap}.owner-console .history-toolbar label{flex:1 1 auto}}
 
 .history-scroll-hint{display:none;color:#4e5c69;font-size:12px;margin:0 0 7px}@media(max-width:1120px){.history-scroll-hint{display:block}}
+
+/* Manual human approval registry: never an execution queue. */
+.action-center{scroll-margin-top:16px}
+.action-plan{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px;border:1px solid #d5dde3;background:#f8fafb;border-radius:6px}
+.action-plan p{margin:4px 0 0;color:#4e5c69;font-size:13px;max-width:800px}.action-plan .reset{width:auto;min-height:44px}
+.action-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0}.action-toolbar p{margin:0;color:#425462;font-size:13px}.action-toolbar .reset{width:auto;min-height:44px}
+.action-list{display:grid;gap:8px}.action-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;border:1px solid #dbe1e7;border-radius:6px;padding:12px}
+.action-row-text p{font-size:12px;line-height:1.5;margin:3px 0 0}.action-decisions{display:flex;gap:8px;flex-wrap:wrap}.action-decisions .reset{width:auto;min-height:44px}.action-decisions .check-primary{min-height:44px}
+.action-retention{margin-top:12px!important;font-size:12px}
+@media(max-width:820px){.action-row{grid-template-columns:1fr auto}.action-decisions{grid-column:1/-1}.action-plan{align-items:flex-start;flex-wrap:wrap}}
+@media(max-width:520px){.action-row{grid-template-columns:1fr}.action-toolbar{align-items:flex-start;flex-wrap:wrap}.action-plan .reset,.action-toolbar .reset{width:100%}.action-decisions>*{flex:1}.action-row .check-badge{justify-self:start}}
+.action-center button:disabled{opacity:.55;cursor:not-allowed}

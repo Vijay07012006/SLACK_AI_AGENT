@@ -20,6 +20,35 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  const server=legacyAgent.app.listen(0,'127.0.0.1');
  try{await new Promise(r=>server.once('listening',r));const response=await fetch('http://127.0.0.1:'+server.address().port+'/dashboard',{headers:{authorization:'Bearer '+process.env.DASHBOARD_TOKEN}});assert.equal(response.status,200);assert.doesNotMatch(await response.text(),/Synthetic legacy/);assert.equal((await p.query("SELECT COUNT(*) AS count FROM information_schema.columns WHERE table_name='member_analyses' AND column_name='crm_sync_state'")).rows[0].count,'0');}finally{await new Promise(r=>server.close(r));delete process.env.DASHBOARD_TOKEN;}
  await Promise.all([db.initDatabase(),db.initDatabase()]);
+ // Actual additive Action Center migration and durable decision fences: no
+ // provider calls, one fixed kind/day, replay and contradictory decisions.
+ {
+  const {createOperationsActionStore}=await import('../src/services/operations-actions.js');
+  const store=createOperationsActionStore(p);
+  const initial=await store.list();assert.deepEqual(initial.proposals,[]);
+  const today=initial.today;
+  const stale=(await p.query("SELECT to_char((clock_timestamp() AT TIME ZONE 'UTC')::date-45,'YYYY-MM-DD') AS day")).rows[0].day;
+  assert.deepEqual(await store.propose(stale),{state:'conflict'});
+  const proposals=await Promise.all(Array.from({length:8},()=>store.propose(today)));
+  assert.ok(proposals.every(r=>r.state==='pending'));
+  assert.equal((await store.list()).proposals.length,1);
+  const decisions=await Promise.all([store.decide(today,'approved'),store.decide(today,'rejected')]);
+  assert.equal(decisions.filter(r=>r.state==='conflict').length,1);
+  const final=decisions.find(r=>r.state!=='conflict').state;
+  assert.ok(['approved','rejected'].includes(final));
+  assert.deepEqual(await store.decide(today,final),{state:final});
+  assert.deepEqual(await store.propose(today),{state:final});
+  await p.query("INSERT INTO operations_action_proposals(proposal_day,state,created_at,expires_at) SELECT (t AT TIME ZONE 'UTC')::date,'pending',t,t+INTERVAL '24 hours' FROM (SELECT clock_timestamp()-INTERVAL '2 days' AS t) x");
+  const expired=(await store.list()).proposals.find(r=>r.state==='expired');
+  assert.ok(expired);assert.deepEqual(await store.decide(expired.day,'approved'),{state:'expired'});
+  await p.query("INSERT INTO operations_action_proposals(proposal_day,state,created_at,expires_at) SELECT (t AT TIME ZONE 'UTC')::date,'expired',t,t+INTERVAL '24 hours' FROM (SELECT clock_timestamp()-INTERVAL '45 days' AS t) x");
+  assert.equal((await store.list()).proposals.length,2);await store.propose(today);
+  assert.equal((await p.query('SELECT COUNT(*)::int AS count FROM operations_action_proposals')).rows[0].count,2);
+  assert.equal((await p.query('SELECT COUNT(*)::int AS count FROM member_analyses')).rows[0].count,1);
+  assert.equal((await p.query('SELECT COUNT(*)::int AS count FROM operations_qa_runs')).rows[0].count,0);
+  assert.equal((await p.query("SELECT COUNT(*)::int AS count FROM operations_action_proposals WHERE state='pending'")).rows[0].count,0);
+ }
+
  // Durable session state and role login budget, real isolated PostgreSQL.
  {
  const {createDashboardSessionStore}=await import('../src/services/dashboard-sessions.js');

@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import logger from './src/services/logger.js';
 import { databaseConfig } from './src/services/db-config.js';
 import { initDurableQueue } from './src/services/durable-queue.js';
+import { initOperationsActions } from './src/services/operations-actions.js';
 import { initDashboardSessions } from './src/services/dashboard-sessions.js';
 
 dotenv.config();
@@ -80,6 +81,7 @@ export async function initDatabase() {
     await client.query(`CREATE TABLE IF NOT EXISTS operations_qa_runs (run_id VARCHAR(80) PRIMARY KEY, started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), finished_at TIMESTAMPTZ, results JSONB)`);
     await initDurableQueue(client);
     await initDashboardSessions(client);
+    await initOperationsActions(client);
     await client.query('COMMIT');
     logger.info('Database schema initialized and migrated');
   } catch (error) {
