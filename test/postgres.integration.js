@@ -294,6 +294,28 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
   }finally{await c.query('ROLLBACK').catch(()=>{});await c.query('RESET ROLE').catch(()=>{});await c.query('REVOKE ALL ON public.workspace_workflow_templates FROM '+role).catch(()=>{});await c.query('REVOKE USAGE ON SCHEMA public FROM '+role).catch(()=>{});await c.query('DROP ROLE IF EXISTS '+role).catch(()=>{});c.release();}
   assert.equal((await p.query('SELECT count(*)::int AS n FROM public.member_analyses')).rows[0].n,1);
  }
+ // Owner knowledge retrieval is local and uses actual scoped rows; public
+ // documentation results never read these records.
+ {
+  const {createWorkflowStore}=await import('../src/services/workflow-engine.js');
+  const {createWorkflowTemplateStore}=await import('../src/services/workflow-templates.js');
+  const {verifiedWorkspaceNamespace}=await import('../src/services/workspace-preferences.js');
+  const {searchWorkspace,searchReviewedDocs}=await import('../src/services/grounded-search.js');
+  const meta=id=>({ok:true,channel:{id,is_private:true,is_member:true,is_ext_shared:false,is_shared:false,is_org_shared:false,is_im:false,is_mpim:false,is_archived:false}});
+  const env={SLACK_PRIVATE_CHANNEL_ID:'CKNOWLEDGEA'},scopeA=verifiedWorkspaceNamespace(meta('CKNOWLEDGEA'),'CKNOWLEDGEA'),scopeB=verifiedWorkspaceNamespace(meta('CKNOWLEDGEB'),'CKNOWLEDGEB');
+  const runs=createWorkflowStore(p),templates=createWorkflowTemplateStore(p),one=randomUUID(),other=randomUUID(),otherTwo=randomUUID();
+  await runs.propose(scopeA,{id:one,steps:['database'],dueAt:null});
+  await runs.propose(scopeB,{id:other,steps:['database'],dueAt:null});await runs.propose(scopeB,{id:otherTwo,steps:['database'],dueAt:null});
+  await templates.save(scopeA,{id:randomUUID(),expectedVersion:null,steps:['database']});
+  const agent={pool:p,ready:true,readOnly:false,privateChannelVerified:true,workspacePreferenceNamespace:scopeA};
+  const result=await searchWorkspace(agent,scopeA,'workflow run status',env);
+  assert.equal(result.status,'found');assert.match(result.results[0].excerpt,/1 of at most 20 runs; proposed 1/);
+  assert.doesNotMatch(JSON.stringify(result),new RegExp(one+'|'+other+'|'+scopeA));
+  assert.equal((await searchWorkspace(agent,scopeB,'workflow run status',env)).status,'denied');
+  const design=await searchWorkspace(agent,scopeA,'saved designs',env);assert.equal(design.status,'found');assert.match(design.results[0].excerpt,/workspace: 1/);
+  const broad=await searchWorkspace(agent,scopeA,'workspace status',env);assert.equal(broad.results.length,3);
+  assert.ok(searchReviewedDocs('workflow lease recovery').results.every(x=>x.kind==='public-reviewed'&&x.source.includes('github.com/')));
+ }
  // Dedicated display-preference namespace and ordinary-role RLS proof.
  {
   const {createWorkspacePreferenceStore,verifiedWorkspaceNamespace}=await import('../src/services/workspace-preferences.js');

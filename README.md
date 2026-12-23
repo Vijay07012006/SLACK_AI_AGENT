@@ -10,7 +10,7 @@
 
 | | |
 | --- | --- |
-| **Slack knowledge assistant** — private, source-linked answers, curated public guide, evidence-based triage and release lookups. | **Controlled AI** — Groq orders fixed reviewed evidence; strict output validation and deterministic fallback prevent invented facts or actions. |
+| **Slack knowledge assistant** — private, source-linked answers, curated public guide, local document retrieval, evidence-based triage and release lookups. | **Controlled AI** — Groq orders fixed reviewed evidence; strict output validation and deterministic fallback prevent invented facts or actions. |
 | **Human-approved workflow** — visual allowlisted design, reusable templates, separate plan approval and execution, durable claims and lease fencing. | **Operations dashboard** — responsive owner console, status history and process-local metrics; the optional viewer sees aggregates only. |
 | **Secure sign-in** — revocable sessions, exact browser origin, optional owner passkeys and token recovery. | **Provider diagnostics** — capped, separately confirmed checks with synthetic inputs, status-only records and explicit uncertainty. |
 | **Workspace preferences** — explicitly saved observability window and comfortable/compact display defaults; database-scoped to the configured verified workspace namespace. | **Verification lab** — credential-free fictional demo, isolated PostgreSQL worker tests, CI and reproducible synthetic benchmark. |
@@ -85,6 +85,7 @@ Start from [.env.example](.env.example) and the [operations runbook](docs/operat
 | [Engineering reference](docs/portfolio-engineering.md) | Architecture, interfaces, threats and recovery |
 | [Controlled execution](docs/controlled-workflow-execution.md) | Durable claims, expiry and fencing |
 | [Knowledge and AI](docs/project-knowledge.md) | Reviewed source, model/fallback and provider limits |
+| [Grounded project search](docs/grounded-project-search.md) | Pinned documentation retrieval and owner-only recorded evidence |
 | [Observability](docs/observability-incident-center.md) | Metrics and historical evidence semantics |
 | [Passkeys and sessions](docs/owner-passkeys.md) | Enrollment, revocation and recovery |
 | [Workspace preferences](docs/workspace-preferences.md) | Scoped settings, explicit save and database policy |
