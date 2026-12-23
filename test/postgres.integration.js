@@ -38,6 +38,19 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  assert.match(qaRows.rows[0].run_id,/^integration-check-[0-9a-f-]{36}$/);
  assert.ok(qaRows.rows[0].finished_at);
  assert.deepEqual(qaRows.rows[0].results,{database:'passed',slack:'passed',groq:'passed',sheets:'not_configured',email:'not_configured',privateChannel:'verified'});
+ // Validate the production history query on the disposable DB: stable tie order,
+ // bounded rows, fixed statuses and separation from synthetic QA runs.
+ const {readIntegrationHistory}=await import('../src/dashboard/integration-history.js');
+ await p.query("INSERT INTO operations_qa_runs(run_id,started_at,finished_at,results) SELECT 'integration-check-history-'||LPAD(i::text,2,'0'),NOW()-INTERVAL '2 days',CASE WHEN i=24 THEN NULL ELSE NOW()-INTERVAL '2 days'+INTERVAL '1 minute' END,jsonb_build_object('database',CASE WHEN i=6 THEN 'failed' ELSE 'passed' END,'email','accepted','slack','passed','groq','INVALID_VALUE','providerId','FORBIDDEN') FROM generate_series(0,24) i");
+ await p.query("INSERT INTO operations_qa_runs(run_id,started_at,finished_at,results) VALUES('synthetic-qa-history',NOW()+INTERVAL '1 minute',NOW()+INTERVAL '1 minute','{}'::jsonb)");
+ const history=await readIntegrationHistory(p);
+ assert.equal(history.length,20);
+ assert.equal(history[0].results.groq,'passed');assert.equal(history[1].finished_at,null);
+ assert.equal(history[19].results.database,'failed'); // newest actual + IDs 24 through 06
+ assert.equal(history[1].results.groq,null);
+ assert(!Object.hasOwn(history[1],'run_id'));assert(!Object.hasOwn(history[1].results,'providerId'));
+ assert(!JSON.stringify(history).includes('FORBIDDEN'));assert(!JSON.stringify(history).includes('INVALID_VALUE'));
+
 
  const old=await db.getMemberById('ULEGACY');assert.equal(old.fit_score,12);for(const k of ['auto_action','crm_sync_state','review_state','follow_up_claimed_at','follow_up_notified_at'])assert.ok(k in old,k);
  const member={id:'USYNTHETIC',name:'Synthetic member',email:'not-real@example.invalid',title:'QA'};

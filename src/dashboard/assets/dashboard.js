@@ -16,6 +16,18 @@
  if(root.dataset.live!=='true')return;
  const refreshButton=document.getElementById('refresh-now'), refreshStatus=document.getElementById('refresh-status');
  const checkButton=document.getElementById('provider-check'),checkResults=document.getElementById('check-results');let refreshing=false;
+ const historyFilter=document.getElementById('history-filter');
+ const historyCount=document.getElementById('history-count');
+ function applyHistoryFilter(){
+  const history=document.getElementById('audit-history-data');if(!historyFilter||!historyCount||!history)return;
+  const rows=Array.from(history.querySelectorAll('.audit-history-row'));
+  historyFilter.disabled=history.dataset.historyAvailable!=='true'||rows.length===0;
+  const selected=['all','pending','completed','review'].includes(historyFilter.value)?historyFilter.value:'all';
+  let visible=0;for(const row of rows){const match=selected==='all'||row.dataset.historyState===selected;row.hidden=!match;if(match)visible++;}
+  const noMatch=history.querySelector('#history-no-match');if(noMatch)noMatch.hidden=visible>0;
+  historyCount.textContent=visible+' of '+rows.length+' shown';
+ }
+ if(historyFilter){historyFilter.addEventListener('change',applyHistoryFilter);applyHistoryFilter();}
  async function refresh(){
   if(refreshing||document.hidden)return;refreshing=true;refreshButton.disabled=true;
   try{
@@ -23,13 +35,13 @@
    if(!response.ok)throw Error('Refresh failed');
    const next=new DOMParser().parseFromString(await response.text(),'text/html');
    if(next.getElementById('main')?.dataset.live!=='true')throw Error('Unexpected data');
-   for(const sel of ['.metrics','.trend','#updated-at','#ops-evidence','#provider-evidence'])if(!next.querySelector(sel)||!document.querySelector(sel))throw Error('Unexpected data');
+   for(const sel of ['.metrics','.trend','#updated-at','#ops-evidence','#provider-evidence','#audit-history-data'])if(!next.querySelector(sel)||!document.querySelector(sel))throw Error('Unexpected data');
    const newRows=next.getElementById('member-rows');if(!newRows||!newRows.querySelector('#empty-row'))throw Error('Unexpected data');
    const newBuckets=Array.from(next.querySelectorAll('.bucket[data-filter]'));if(newBuckets.length!==buttons.length)throw Error('Unexpected data');
-   for(const sel of ['.metrics','.trend','#updated-at','#ops-evidence','#provider-evidence'])document.querySelector(sel).replaceWith(document.importNode(next.querySelector(sel),true));
+   for(const sel of ['.metrics','.trend','#updated-at','#ops-evidence','#provider-evidence','#audit-history-data'])document.querySelector(sel).replaceWith(document.importNode(next.querySelector(sel),true));
    for(const button of buttons){const match=newBuckets.find(x=>x.dataset.filter===button.dataset.filter);if(match)button.replaceChildren(...Array.from(match.childNodes).map(x=>document.importNode(x,true)));}
    for(const old of b.querySelectorAll('.member-row'))old.remove();for(const row of newRows.querySelectorAll('.member-row'))b.insertBefore(document.importNode(row,true),empty);
-   rows=getRows();apply();refreshStatus.textContent='Live data refreshed successfully.';
+   rows=getRows();apply();applyHistoryFilter();refreshStatus.textContent='Live data refreshed successfully.';
   }catch{refreshStatus.textContent='Refresh unsuccessful. Showing last successful data; retry or sign in again.';}
   finally{refreshing=false;refreshButton.disabled=false;}
  }

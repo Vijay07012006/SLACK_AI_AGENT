@@ -1,7 +1,9 @@
+import { readIntegrationHistory } from './src/dashboard/integration-history.js';
 import { renderDashboard, demoDashboardView, dashboardHeaders, registerDashboardAssets } from './src/dashboard/render.js';
 import { verifyCRMWrite, runOperationsQA } from './src/services/operations-qa.js';
 import { answerOperationsQuestion, operationsQAResponse } from './src/services/operations-questions.js';
 import { checkProduction } from './src/services/production-check.js';
+import { checkSlackHistoryScope } from './src/services/slack-scope-check.js';
 import { pathToFileURL } from 'node:url';
 import { escapeHTML, escapeSlack, validMemberId, isOperator, isAllowedDM, getThresholds, dashboardAuth, parseTrialUrl } from './src/services/safety.service.js';
 import 'express-async-errors';
@@ -398,9 +400,9 @@ export class SlackAIAgent {
 
         const legacy=await client.query('SELECT COUNT(*) AS count FROM member_analyses WHERE member_id IS NULL');
         const qa=!this.readOnly&&this.ready?(await client.query("SELECT started_at,finished_at,results FROM operations_qa_runs WHERE run_id NOT LIKE 'integration-check-%' ORDER BY started_at DESC LIMIT 1")).rows[0]:null;
-        const providerCheck=!this.readOnly&&this.ready?(await client.query("SELECT finished_at,results FROM operations_qa_runs WHERE run_id LIKE 'integration-check-%' AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1")).rows[0]:null;
+        const providerHistory=!this.readOnly&&this.ready?await readIntegrationHistory(client):null;
         await client.query('COMMIT');
-        dashboardHeaders(res,true).send(renderDashboard({totalCount,avgScore,highFitCount,todayCount,threshold:this.thresholds.dm,lastUpdated,trendLabels,trendValues,distLabels,distValues,recent:recent.rows,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,legacyCount:Number(legacy.rows[0]?.count)||0,qa,providerCheck,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected}));
+        dashboardHeaders(res,true).send(renderDashboard({totalCount,avgScore,highFitCount,todayCount,threshold:this.thresholds.dm,lastUpdated,trendLabels,trendValues,distLabels,distValues,recent:recent.rows,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,legacyCount:Number(legacy.rows[0]?.count)||0,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected}));
       } catch (error) {
         if(client)try{await client.query('ROLLBACK');}catch{}
         res.status(500).send('Dashboard unavailable');
@@ -554,6 +556,14 @@ export class SlackAIAgent {
       });
 
       logger.info("Slack AI Agent is running and ready to process events.");
+      // One bounded authorization-metadata probe after Slack is ready. No
+      // history reads, permission changes or notification sends.
+      if(this.slackConnected&&!this.slackScopeCheckPromise){
+        this.slackScopeCheckPromise=checkSlackHistoryScope(process.env.SLACK_BOT_TOKEN).then(status=>{
+          logger.info('Slack bot groups:history scope: '+status);
+          return status;
+        }).catch(()=>{logger.warn('Slack bot groups:history scope: unknown');return 'unknown';});
+      }
       if(process.env.PRODUCTION_QA_RUN_ID&&!this.readOnly){
         this.qaPromise=runOperationsQA(this,process.env.PRODUCTION_QA_RUN_ID).then(result=>logger.info('Operations QA: '+JSON.stringify(result))).catch(()=>logger.warn('Operations QA result uncertain; inspect durable claim before retrying'));
       }
