@@ -1,6 +1,6 @@
 # Engineering reference — Operations Studio
 
-Architecture and runbook index for the single-workspace prototype. Reviewed against main `87a2c1e209a8f8ccc3670639164f80c47d4886c4` (Phase 4); later Phase 5 UI changes do not alter the intended trust boundaries. This is not an independent security certification.
+Architecture and runbook index for the single-workspace prototype. Trust-boundary review against Phase 4 main `87a2c1e209a8f8ccc3670639164f80c47d4886c4`, integrated with Phase 5 UI main `a1c4ab9947e174bc25391d40a911d7fa66d7c6eb`. The visual refresh uses a locally served Manrope font with [license and provenance](fonts/README.md) and does not add a runtime font-provider call. This is not an independent security certification.
 
 ## Deployment and trust boundaries
 
