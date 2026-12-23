@@ -1,0 +1,31 @@
+# Phase 3: Observability & Incident Center
+
+The authenticated owner browser dashboard includes a private process-local performance view and durable historical diagnostic evidence, separate from the member-data boundary. Viewer and public fictional demo never compute or display these metrics. No monitoring service, telemetry exporter, paid service, new scope, model invocation, provider probe, credential, schema change, write or new database query is introduced. Metrics never appear in public health/status endpoints, logs or public demo.
+
+## Measurement definitions
+
+| Metric | Semantics |
+| --- | --- |
+| Owner integration-check request | Authorized browser owner mutation handler after existing auth/Origin/header gate through HTTP finish or connection close. Does not measure provider delivery or imply an attempted check; an HTTP handled response may report cooldown/budget/uncertainty in its body. |
+| Owner plan review request | Authorized fixed proposal/approval/rejection handler; no day, operation payload or identity retained. |
+| Owner workflow execution request | Authorized fixed execute/resume handler; request response time includes work that occurred, but handled response is not proof of completed execution. Verify durable Action Center result separately. |
+| Slack triage, release, knowledge, guide, docs, ask | Fixed command class, measured after the existing initial allowlisted operator/channel gate and Slack ACK through ephemeral reply. Only recognized outcome enums are counted; fresh channel/operator denial and unrecognized commands/results are omitted. No questions, result text, Slack IDs, model input/output or payload is captured. |
+| Handled | HTTP non-error response, or a known Slack found/help/ranked result. Not proof of successful provider delivery, current health or completed execution. |
+| Not completed | HTTP 4xx after existing owner mutation gate, or known Slack unsupported/invalid/cooldown/missing/stale/rate-limited/fallback/empty state. Separate from handler errors; a reviewed fallback can still be useful. |
+| Error | HTTP 5xx, known Slack unavailable or failed ephemeral reply for an otherwise recognized outcome. Unknown/denied result is omitted rather than guessed. |
+| Interrupted | Owner HTTP connection closed before response finish; counted once, never double counted with finish. No inference about whether a durable operation executed. |
+| Mean / maximum | Observed handler duration from a monotonic clock; 120-second per-sample ceiling explicitly labeled if used. Empty windows show no latency rather than invented values. No p95, SLA or end-to-end network/provider timings are inferred. |
+
+Only nine fixed operation labels exist. The registry retains 60 fixed one-minute slots, each containing at most 10,000 samples per label and fixed aggregate counters/sum/max, not individual samples. Counts are lower bounds if saturated; capped latency is disclosed. The 15-minute and 60-minute toggles include the current partial minute bucket plus the previous 14 or 59 buckets respectively, bounded by instrumentation startup. Five chart groups aggregate 3 or 12 minute buckets; pre-start groups are absent. A zero-sample window says no observations. Dashboard GET/automatic refresh, Action Center GET, health/readiness/status probes, unauthorized browser traffic, viewer requests, legacy member routes and public assets are not recorded; polling the metric view cannot inflate samples. No timer collects observations or triggers work. Instrumentation uptime is since this agent process initialized its tracker; sleep/restart resets it, and other processes are not aggregated. This is not account/provider usage or durable traffic history.
+
+## Historical evidence and incident review
+
+The protected dashboard reuses the existing latest-20 status-only diagnostic claim projection; no extra query. It shows actual bounded claim state counts, latest valid finish, and elapsed wall-time bars for up to eight latest valid finished claims in chronological order. Pending and malformed claims have no completed duration and are excluded from that chart. Whole-claim elapsed is not a provider latency or SLA. Historical evidence older than 24 hours is labeled stale, not a retry instruction. Provider acceptance and recorded success do not prove Slack/email receipt or current provider state.
+
+Pending, uncertain delivery, reported failure, needs-review, stale, unavailable and no-finished states have fixed manual recommendations. Review actual receipts and relevant redacted logs; do not send or retry automatically, broaden permissions or expose secrets. Even if no issue is reported, health/receipt must be assessed separately. Process errors/interrupted requests likewise call for checking the existing durable records rather than blindly retrying.
+
+The owner section uses native buttons with pressed state and visible text/meter chart values, no external charts/fonts, no scripts in refreshed fragments. Window choice persists through the existing authorized same-origin refresh; role downgrade/session expiry hides protected data. The viewer remains aggregate-only, and the public demo remains fictional with no live observability section.
+
+## Verification
+
+Offline tests cover fixed labels, rolling/reset and saturation bounds, elapsed summaries, unknown/denied omission, safe history/empty states, actual registered Slack and owner HTTP handlers, no counting of read/probe or viewer traffic, and exclusion of live metrics from public/demo layouts. Existing disposable PostgreSQL regression and CI gates remain. Actual HTTPS Chromium desktop/mobile browser verification used a synthetic owner session, three authorized mock Slack branch observations, one mock authorized owner mutation and fictional diagnostic rows: the live dashboard refresh displayed all four samples, retained native keyboard 15-minute selection, showed five valid elapsed bars and uncertainty advice, made no extra history query, had zero page overflow, removed metrics on viewer downgrade, and made no model/provider/real write calls or JavaScript errors. Exact integrated CI and deployment/owner live verification remain separate gates. No production request or data write was made for this feature.

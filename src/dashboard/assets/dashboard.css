@@ -129,3 +129,35 @@ main{max-width:1400px;margin:0 auto;padding:30px 28px 22px}.hero{display:flex;al
 @media(max-width:520px){.action-row{grid-template-columns:1fr}.action-toolbar{align-items:flex-start;flex-wrap:wrap}.action-plan .reset,.action-toolbar .reset{width:100%}.action-decisions>*{flex:1}.action-row .check-badge{justify-self:start}}
 .action-center button:disabled{opacity:.55;cursor:not-allowed}
 .action-execution{grid-column:1/-1;padding:10px 0 0;border-top:1px solid #e1e6eb;display:grid;gap:6px}.action-execution p{margin:0;font-size:12px}.action-execution button{justify-self:start;white-space:normal}
+
+/* Owner observability: actual bounded process samples, separate durable evidence. */
+.observability-center{scroll-margin-top:16px}
+.observation-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0 8px}
+.observation-toolbar strong{font-size:14px;color:#253844}
+.observation-switch{display:inline-flex;gap:4px;align-items:center;border:1px solid #dbe1e7;background:#f5f7f9;padding:3px;border-radius:6px}
+.observation-switch .reset{width:auto;min-height:42px;padding:7px 14px;border-color:transparent;background:#fff}
+.observation-switch .reset[aria-pressed="true"]{background:#e9f3f1;border-color:#116a64;color:#165a56}
+.observation-uptime,.observation-period{font-size:12px!important;margin:5px 0 9px!important}
+.observation-summary{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin:10px 0}
+.observation-summary>div{border:1px solid #dbe1e7;border-radius:6px;padding:10px 12px;background:#f8fafb;min-width:0}
+.observation-summary span{font-size:12px;color:#4e5c69;display:block;font-weight:550}
+.observation-summary strong{font-size:21px;font-weight:675;color:#18232e;display:block;line-height:1.35;overflow-wrap:anywhere}
+.observation-card{border:1px solid #dbe1e7;border-radius:6px;padding:12px 14px;margin:12px 0;min-width:0}
+.observation-card h3{font-size:15px;line-height:1.4;margin:0 0 8px;color:#253844}
+.observation-card>.muted,.observation-duration>.muted{font-size:12px;margin:4px 0 8px}
+.observation-bars{display:grid;gap:8px}
+.observation-bar{display:grid;grid-template-columns:minmax(94px,135px) minmax(40px,1fr) minmax(42px,auto);gap:10px;align-items:center;font-size:12px;color:#435361}
+.observation-bar strong{text-align:right;color:#263745;white-space:nowrap;font-variant-numeric:tabular-nums}
+.observation-bar meter{height:10px}.observation-bar meter::-webkit-meter-optimum-value{background:#14736b}.observation-bar meter::-moz-meter-bar{background:#14736b}
+.observation-table{min-width:880px}.observation-table th[scope="row"]{text-transform:none;letter-spacing:0;color:#344654;font-size:12px;background:#fff}.observation-table td{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:12px}
+.observation-table th{font-size:11px}.observation-table-wrap{margin-top:10px}
+.observation-durable-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px;align-items:start}
+.observation-durable-grid .observation-card{margin:0}
+.observation-duration{border-top:1px solid #dbe1e7;padding-top:12px;margin-top:12px}
+.observation-duration-row span{font-size:11px}.observation-duration-row small{font-size:10px;color:#586773;display:block;margin-top:2px}
+.observation-issues{list-style:none;padding:0;margin:0;display:grid;gap:8px}.observation-issues li{background:#f8fafb;border:1px solid #dbe1e7;border-left:3px solid #a07732;border-radius:5px;padding:8px 10px}
+.observation-issues li strong{font-size:12px;color:#364654}.observation-issues li p{font-size:12px;line-height:1.5;margin:3px 0 0;color:#4e5c69}
+@media(max-width:1000px){.observation-summary{grid-template-columns:repeat(3,minmax(0,1fr))}.observation-durable-grid{grid-template-columns:1fr}}
+@media(max-width:520px){.observation-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.observation-summary>div{padding:8px 10px}.observation-summary strong{font-size:19px}.observation-bar{grid-template-columns:minmax(82px,100px) minmax(26px,1fr) auto;gap:6px}.observation-card{padding:10px 11px}.observation-duration-row span{overflow-wrap:anywhere}}
+
+.observation-scroll-hint{display:none;color:#4e5c69;font-size:12px;margin:4px 0 7px}@media(max-width:1000px){.observation-scroll-hint{display:block}}

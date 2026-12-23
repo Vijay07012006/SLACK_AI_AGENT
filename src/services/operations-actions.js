@@ -1,3 +1,4 @@
+import {observeOwnerMutation} from './observability.js';
 import {hasDuplicateHeader} from './safety.service.js';
 import {initOperationsExecutions,executionProjection,normalizeExecution,createOperationsExecutionStore,executeAuthorizedWorkflow} from './operations-executions.js';
 
@@ -126,14 +127,14 @@ export function registerOperationsActions(app,agent,auth,originGuard){
   }catch{return res.status(503).json({status:'unavailable'});}
   finally{executionInFlight=false;}
  };
- app.post('/ops/executions/:day/execute',originGuard,auth,deny,executionGate,execute);
- app.post('/ops/executions/:day/resume/:attempt',originGuard,auth,deny,executionGate,execute);
+ app.post('/ops/executions/:day/execute',originGuard,auth,deny,executionGate,observeOwnerMutation(agent,'workflow_execution'),execute);
+ app.post('/ops/executions/:day/resume/:attempt',originGuard,auth,deny,executionGate,observeOwnerMutation(agent,'workflow_execution'),execute);
  let inFlight=false,last=-Infinity;
  app.get('/ops/actions',auth,deny,async(req,res)=>{
   if(Object.keys(req.query??{}).length!==0)return res.status(400).json({status:'invalid'});
   try{return res.json(await store.list());}catch{return res.status(503).json({status:'unavailable'});}
  });
- app.post('/ops/actions/:day/:operation',originGuard,auth,deny,mutate,async(req,res)=>{
+ app.post('/ops/actions/:day/:operation',originGuard,auth,deny,mutate,observeOwnerMutation(agent,'proposal_review'),async(req,res)=>{
   const now=performance.now();if(inFlight||now-last<1000)return res.status(429).json({status:'cooldown'});
   inFlight=true;last=now;
   try{
