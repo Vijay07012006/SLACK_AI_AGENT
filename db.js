@@ -1,3 +1,4 @@
+import {initSlackOAuth} from './src/services/slack-oauth-readiness.js';
 import {initObservationHistory} from './src/services/observation-history.js';
 import {initIncidentManagement} from './src/services/incident-management.js';
 import {initEvaluationHistory} from './src/services/evaluation-history.js';
@@ -100,6 +101,7 @@ export async function initDatabase() {
     await initEvaluationHistory(client);
     await initIncidentManagement(client);
     await initObservationHistory(client);
+    await initSlackOAuth(client);
     await client.query('COMMIT');
     logger.info('Database schema initialized and migrated');
   } catch (error) {

@@ -16,7 +16,7 @@ network call to a provider. A valid configuration is not proof of connectivity.
 | GitHub public | Fixed repository release evidence command |
 | GitHub signed | Opt-in signed main CI event receiver |
 | Render | Hosting only; no agent management connector |
-| Slack workspace installation | Disabled pending verified OAuth onboarding |
+| Slack workspace installation | Optional encrypted grant quarantine; no active workspace routing |
 
 Configuration is derived from existing validated status projections and opt-in
 flags. The last scoped recorded completed workflow database pass, and latest

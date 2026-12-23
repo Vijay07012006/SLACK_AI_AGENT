@@ -1,3 +1,4 @@
+import {oauthConfiguration} from './slack-oauth-readiness.js';
 import {buildSecurityCenterStatus} from '../dashboard/security-center.js';
 import {activeWorkspaceNamespace} from './workspace-preferences.js';
 import {releaseEventConfig,readGithubReleaseEvidence} from './github-release-events.js';
@@ -12,7 +13,7 @@ const registry=Object.freeze([
  {id:'github_public',name:'GitHub public evidence',category:'engineering',capability:'Explicit read-only release evidence command for the fixed project repository.',boundary:'No GitHub request is made here. The public evidence command is separate from signed CI ingestion.',anchor:'#github-release'},
  {id:'github_signed',name:'GitHub signed CI receiver',category:'engineering',capability:'Receive authenticated completed main CI evidence with replay protection.',boundary:'Requires explicit webhook setup and a private shared secret. Recorded conclusions are not deployment health.',anchor:'#github-release'},
  {id:'render',name:'Render hosting',category:'engineering',capability:'Application hosting and deployment configuration outside the agent.',boundary:'The agent has no Render management connector. This catalog does not verify hosting account state or deploy.',anchor:'#overview'},
- {id:'workspace_install',name:'Slack workspace installation',category:'messaging',capability:'Multi-workspace OAuth installation is not enabled in this release.',boundary:'No additional workspace can be connected from this catalog. Existing Socket Mode credentials remain separate.',anchor:'#security-center'}
+ {id:'workspace_install',name:'Slack workspace installation',category:'messaging',capability:'Opt-in Slack OAuth grant staging and isolated token quarantine.',boundary:'No additional workspace is activated. Separate app approval and verified owner finalization are required; existing Socket Mode remains separate.',anchor:'#slack-installation'}
 ].map(Object.freeze));
 export const CONNECTOR_IDS=Object.freeze(registry.map(x=>x.id));
 const configStates=new Set(['configured','not_configured','incomplete','disabled','unsupported','unknown']);
@@ -53,7 +54,7 @@ export async function buildConnectorCatalog(agent,scope,env=process.env){
   github_public:[status.operationalNotes,'not_verified','not_verified'],
   github_signed:[env.GITHUB_WEBHOOK_ENABLED==='true'?(releaseEventConfig(env)?'configured':'incomplete'):'disabled','not_verified',records.github],
   render:['unsupported','not_applicable','not_applicable'],
-  workspace_install:['disabled','not_applicable','not_applicable']
+  workspace_install:[env.SLACK_OAUTH_INSTALL_ENABLED==='true'?(oauthConfiguration(env)?'configured':'incomplete'):'disabled','not_verified','not_verified']
  };
  return registry.map(def=>{
   const [configuration,processEvidence,recordedEvidence]=rows[def.id];
