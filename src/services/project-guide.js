@@ -25,6 +25,17 @@ const corpus = [
   ['scope','Slack history permission diagnostic','The startup scope check reports groups:history present, missing or unknown. It verifies permissions without exposing the token or scope list, reading messages, changing permissions or sending notifications. A present scope does not prove channel membership or access.','docs/slack-scope-check.md#L3-L11','slack scope permission scopes groups history present missing unknown diagnostic access membership auth'],
 ].map(([id,title,summary,source,terms])=>Object.freeze({id,title,summary,source,terms:new Set(terms.split(' '))}));
 const byId=new Map(corpus.map(topic=>[topic.id,topic]));
+
+// Narrow shared projection for the constrained knowledge assistant. No
+// search terms, caller text or arbitrary source URLs leave this module.
+export function reviewedGuideEvidence(id){
+  const topic=byId.get(id);
+  if(!topic)return null;
+  const statements=topic.summary.split(/(?<=\.)\s+/);
+  if(statements.length<2||statements.length>4)return null;
+  return Object.freeze({id:topic.id,title:topic.title,url:root+topic.source,statements:Object.freeze(statements)});
+}
+
 const stop=new Set(('a an the how what which why when where is are was were be been can could should would do did does may might please '+
   'my our we us you your to of in for on and or as with it this that from about tell explain describe show know much many work works '+
   'happen happens if there use used using before after mean means happen i get got make need find understand let me does not its run running '+

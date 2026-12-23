@@ -126,3 +126,7 @@ An owner browser session can create a fixed future-integration-check plan and ex
 ### Phase 1: controlled workflow execution (candidate)
 
 A separate explicit owner execution confirmation creates one durable, lease-fenced read-only database diagnostic per eligible approved plan. It checks actual PostgreSQL reachability and existing bounded historical diagnostic evidence only. Manual resume uses exact attempt fencing; no automatic worker, retry, provider send, member-data access or new service. [Execution workflow, evidence limits, migration and recovery](docs/controlled-workflow-execution.md).
+
+### Phase 2: constrained AI-grounded public knowledge (candidate)
+
+`/analyze knowledge <question>` retrieves an approved public guide topic and optionally uses the existing Groq model to order every reviewed evidence sentence. No raw question or Slack/private/member data is sent to the model, no arbitrary model text is rendered, and no tools, actions or database writes occur. Invalid or unavailable model output receives a clearly labeled deterministic fallback; `/analyze guide` remains model-free. [Evidence, scope, provider budget and verification](docs/project-knowledge.md).
