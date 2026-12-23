@@ -55,11 +55,23 @@ function scopedGroqFetch(fetcher){
     return new Response(Buffer.concat(chunks,size),{status:result.status,headers});
   };
 }
-export function createKnowledgeGroqRanker(apiKey,modelName,Client=ChatGroq,fetcher=globalThis.fetch){
+// Explicit local flags only; never read tracing API keys, header values or
+// endpoint values. If optional tracing is configured, decline model use rather
+// than alter another subsystem or risk a second external destination.
+function externalTracingConfigured(env){
+  const flags=['LANGSMITH_TRACING_V2','LANGCHAIN_TRACING_V2','LANGSMITH_TRACING','LANGCHAIN_TRACING',
+    'OTEL_ENABLED','LANGSMITH_OTEL_ENABLED','LANGCHAIN_OTEL_ENABLED'];
+  const configured=['LANGSMITH_TRACING_MODE','LANGCHAIN_TRACING_MODE','OTEL_EXPORTER_OTLP_ENDPOINT',
+    'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT','OTEL_NODE_ENABLED_INSTRUMENTATIONS'];
+  return flags.some(key=>['true','1','yes','on'].includes(String(env[key]??'').trim().toLowerCase()))||
+    configured.some(key=>Object.hasOwn(env,key))||
+    (Object.hasOwn(env,'OTEL_TRACES_EXPORTER')&&String(env.OTEL_TRACES_EXPORTER).trim().toLowerCase()!=='none');
+}
+export function createKnowledgeGroqRanker(apiKey,modelName,Client=ChatGroq,fetcher=globalThis.fetch,traceEnv=process.env){
   let client;
   return async (id,task,signal)=>{
     const messages=knowledgeMessages(id,task);
-    if(!messages||!apiKey||typeof modelName!=='string'||!modelName.trim()||signal?.aborted)throw Error('knowledge unavailable');
+    if(!messages||!apiKey||typeof modelName!=='string'||!modelName.trim()||signal?.aborted||externalTracingConfigured(traceEnv))throw Error('knowledge unavailable');
     client??=new Client({apiKey,model:modelName,temperature:0.1,maxRetries:0,timeout:7000,maxTokens:384,maxConcurrency:1,streaming:false,baseUrl:'https://api.groq.com',fetch:scopedGroqFetch(fetcher),callbacks:[]});
     return client.invoke(messages,{
       signal,response_format:{type:'json_object'},

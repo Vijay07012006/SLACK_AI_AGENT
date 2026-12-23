@@ -190,6 +190,34 @@ test('Model adapter is lazy, constrained, only fixed evidence, no tools or retri
  assert.equal(invoked.length,1);
 });
 
+test('External tracing flags or mode/exporter configuration fail closed before SDK initialization without reading credential values',async()=>{
+ let created=0,invoked=0,transport=0;
+ class MockClient{constructor(){created++;}invoke(){invoked++;return Promise.resolve({content:'{"order":["e1","e2","e3"]}'});}}
+ const configs=[
+  {LANGSMITH_TRACING_V2:'true'},{LANGCHAIN_TRACING_V2:'true'},{LANGSMITH_TRACING:'true'},
+  {LANGCHAIN_TRACING:'true'},{OTEL_ENABLED:'true'},{LANGSMITH_OTEL_ENABLED:'true'},
+  {LANGCHAIN_OTEL_ENABLED:'yes'},{LANGSMITH_TRACING_MODE:'otel'},{LANGCHAIN_TRACING_MODE:'langsmith'},
+  {OTEL_EXPORTER_OTLP_ENDPOINT:'fixture'},{OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:'fixture'},
+  {OTEL_NODE_ENABLED_INSTRUMENTATIONS:'fixture'},{OTEL_TRACES_EXPORTER:'otlp'},
+ ];
+ for(const config of configs){
+  Object.defineProperty(config,'LANGSMITH_API_KEY',{get(){throw Error('do not access trace key');}});
+  Object.defineProperty(config,'OTEL_EXPORTER_OTLP_HEADERS',{get(){throw Error('do not access trace headers');}});
+  const ranker=createKnowledgeGroqRanker('fixture','example-model',MockClient,async()=>{transport++;return new Response('{}');},config);
+  await assert.rejects(()=>ranker('queue','overview',new AbortController().signal),/knowledge unavailable/);
+  const {agent}=fixture();agent.knowledgeRank=ranker;
+  assert.deepEqual(await createProjectKnowledge()(agent,req,env),{status:'fallback',id:'queue',reason:'unavailable'});
+ }
+ assert.deepEqual([created,invoked,transport],[0,0,0]);
+ const disabled={LANGSMITH_TRACING:'false',OTEL_ENABLED:'0',OTEL_TRACES_EXPORTER:'none'};
+ const ranker=createKnowledgeGroqRanker('fixture','example-model',MockClient,async()=>{transport++;return new Response('{}');},disabled);
+ await ranker('queue','overview',new AbortController().signal);
+ assert.deepEqual([created,invoked,transport],[1,1,0]);
+ disabled.LANGCHAIN_TRACING='true';
+ await assert.rejects(()=>ranker('queue','overview',new AbortController().signal),/knowledge unavailable/);
+ assert.deepEqual([created,invoked,transport],[1,1,0]);
+});
+
 test('Installed real SDK generates exact fixed bounded request using injected fake fetch; no network',async()=>{
  const requests=[];
  const fake=async(input,options)=>{
