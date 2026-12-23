@@ -32,6 +32,8 @@ Keep `AUTO_ENABLED`, `AUTO_DM_ENABLED`, `MEMBER_ANALYSIS_ENABLED`, `CHANNEL_NOTI
 
 ## Durable operator provider checks
 
+The dashboard uses an accessible in-app confirmation before requests, shows fixed per-provider outcomes and a separate latest completed status-only check. Slack reports use Block Kit with fallback text; email reports include responsive HTML and equivalent plain text. The interface distinguishes provider acceptance from confirmed mailbox delivery. No external fonts, tracking pixels, or premium assets are required.
+
 - The authenticated `POST /ops/self-test` route requires the explicit `X-Agent-Check: run` header and a ready service. The upgrade stores a durable rolling five-minute claim in `operations_qa_runs` using a reserved integration-check- run ID, separate from operator-configured synthetic QA IDs. It records status-only outcomes, not note text, message bodies, personal data, credentials or provider identifiers.
 - Repeated or concurrent checks within the claim window must not trigger duplicate external effects. The five-minute rolling window is **not** a guarantee of exactly-once delivery across time windows, crashes or external providers. A pending or uncertain result does not prove either failure or delivery. Do not retry automatically: inspect the actual Slack history and email mailbox/provider record first and reconcile the uncertainty manually.
 - The dashboard synthetic QA panel excludes integration-check- claims and continues to show synthetic database/CRM/Slack QA evidence; never use it as proof of a new owner email receipt. A successful check uses fictional AI input, DB read and Sheets metadata access and does not create a member or CRM row.
