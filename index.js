@@ -1,3 +1,4 @@
+import { registerWorkspacePreferences,verifiedWorkspaceNamespace } from './src/services/workspace-preferences.js';
 import { observabilityFor,observeOwnerMutation,observeCommandResult } from './src/services/observability.js';
 import { isVerifiedPrivateChannel } from './src/services/private-channel.js';
 import { readIntegrationHistory } from './src/dashboard/integration-history.js';
@@ -256,6 +257,7 @@ export class SlackAIAgent {
     const passkeysAvailable=registerDashboardPasskeyRoutes(this.app,this,auth(),express.json({limit:"32kb",strict:true}));
     registerDashboardSessionRoutes(this.app,sessionStore,express.urlencoded({extended:false,limit:"6kb",parameterLimit:2}),process.env,{passkeysAvailable});
     registerOperationsActions(this.app,this,auth(),sessionMutationOrigin());
+    const workspacePreferencesAvailable=registerWorkspacePreferences(this.app,this,auth(),express.json({limit:'512b',strict:true}));
     this.app.get("/demo",(_req,res)=>process.env.DEMO_ENABLED==="true"?dashboardHeaders(res).send(renderDashboard(demoDashboardView())):res.sendStatus(404));
 
     // Health check
@@ -307,7 +309,7 @@ export class SlackAIAgent {
         const providerHistory=!this.readOnly&&this.ready?await readIntegrationHistory(client):null;
         await client.query('COMMIT');
         const securityStatus=buildSecurityCenterStatus(this,process.env,{dashboardReadSucceeded:true});
-        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected,securityStatus,observability:req.dashboardSession===true?observabilityFor(this).snapshot():null,passkeyEnabled:req.dashboardSession===true&&passkeysAvailable()}));
+        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected,securityStatus,observability:req.dashboardSession===true?observabilityFor(this).snapshot():null,passkeyEnabled:req.dashboardSession===true&&passkeysAvailable(),workspacePreferencesEnabled:req.dashboardSession===true&&workspacePreferencesAvailable()}));
       } catch (error) {
         if(client)try{await client.query('ROLLBACK');}catch{}
         res.status(500).send('Dashboard unavailable');
@@ -346,7 +348,8 @@ export class SlackAIAgent {
       try {
         const channel = await this.webClient.conversations.info({ channel: process.env.SLACK_PRIVATE_CHANNEL_ID });
         this.privateChannelVerified=isVerifiedPrivateChannel(channel,process.env.SLACK_PRIVATE_CHANNEL_ID);
-      } catch(error) {this.privateChannelVerified=false;logger.warn('Slack channel lookup: '+safeFailureCode(error));}
+        this.workspacePreferenceNamespace=verifiedWorkspaceNamespace(channel,process.env.SLACK_PRIVATE_CHANNEL_ID);
+      } catch(error) {this.privateChannelVerified=false;this.workspacePreferenceNamespace=null;logger.warn('Slack channel lookup: '+safeFailureCode(error));}
       if(!this.privateChannelVerified&&!this.readOnly)throw new Error('Configured Slack operations channel must be private and bot must belong to it');
       if(!this.privateChannelVerified)logger.warn('Slack operations channel not verified private; member writes remain disabled');
       if (!this.readOnly) await initDatabase();

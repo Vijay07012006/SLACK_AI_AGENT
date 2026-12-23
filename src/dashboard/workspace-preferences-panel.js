@@ -1,0 +1,7 @@
+export function renderWorkspacePreferences(){
+ return `<section class="panel workspace-preferences" id="workspace-preferences" aria-labelledby="workspace-preferences-title">
+  <div class="panel-head"><div><p class="eyebrow">OWNER · WORKSPACE CONFIGURATION</p><h2 id="workspace-preferences-title">Workspace preferences</h2><p class="muted">Choose your default dashboard display. Preferences apply only to this deployment's verified private operations context, not other Slack workspaces.</p></div><span class="tag">Owner only</span></div>
+  <fieldset id="workspace-preferences-controls" disabled><legend class="sr-only">Owner display preferences</legend><label for="workspace-observation-default">Default observation window<select id="workspace-observation-default"><option value="60">60 minutes</option><option value="15">15 minutes</option></select></label><label for="workspace-density">Dashboard display density<select id="workspace-density"><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label><button class="check-primary" id="workspace-preferences-save" type="button">Save preferences</button></fieldset>
+  <p id="workspace-preferences-status" role="status" aria-live="polite">Loading workspace preferences…</p><p class="muted">Changing these display settings never sends Slack/email, executes jobs, changes access or activates other workspaces. Multi-workspace authentication and installation are not enabled.</p>
+ </section>`;
+}

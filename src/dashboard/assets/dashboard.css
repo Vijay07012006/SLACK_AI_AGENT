@@ -280,3 +280,18 @@ footer span{max-width:100ch}
  .check-providers,.ops-grid,.history-summary{grid-template-columns:minmax(0,1fr)}
  .observation-summary{grid-template-columns:minmax(0,1fr)}
 }
+
+/* Owner-only display preferences; no credential or workspace identity is rendered. */
+.workspace-preferences fieldset{border:0;padding:0;margin:12px 0;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:12px;align-items:end}
+.workspace-preferences label{display:grid;gap:6px;color:#344d59;font-size:13px;font-weight:750;min-width:0}
+.workspace-preferences select{width:100%;min-width:0;min-height:44px;padding:10px 12px;border:1px solid #cbd5e2;border-radius:8px;background:#fff;color:var(--ink)}
+.workspace-preferences fieldset[disabled]{opacity:.65}
+.workspace-preferences #workspace-preferences-status{margin:12px 0 8px;color:#285a56;font-size:13px}
+.workspace-preferences>.muted{font-size:12px;max-width:100ch}
+.owner-console[data-workspace-density=compact] .panel{padding:clamp(14px,1.4vw,19px);margin-bottom:14px}
+.owner-console[data-workspace-density=compact] .metric{padding:14px 16px}
+.owner-console[data-workspace-density=compact] .panel-head{margin-bottom:11px}
+.owner-console[data-workspace-density=compact] .metrics{gap:12px;margin-bottom:14px}
+.owner-console[data-workspace-density=compact] .action-plan,.owner-console[data-workspace-density=compact] .action-row{padding:12px}
+@media(max-width:700px){.workspace-preferences fieldset{grid-template-columns:repeat(2,minmax(0,1fr))}.workspace-preferences #workspace-preferences-save{grid-column:1/-1;width:100%}}
+@media(max-width:460px){.workspace-preferences fieldset{grid-template-columns:minmax(0,1fr)}}
