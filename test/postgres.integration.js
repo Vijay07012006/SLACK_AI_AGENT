@@ -325,8 +325,13 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
   assert.equal(results.filter(r=>r.status==='cooldown').length,5);
   assert.equal((await store.list(a)).length,1);assert.deepEqual(await store.list(b),[]);
   const other=await store.record(b);assert.equal(other.status,'recorded');
-  const history=await store.list(a);assert.deepEqual(history[0].categories.map(x=>x.passed),[11,5,8,5,10]);
+  const history=await store.list(a);assert.deepEqual(history[0].categories.map(x=>x.passed),[17,7,8,5,10]);
   assert.doesNotMatch(JSON.stringify(history),/register a second passkey|fictional-a/);
+  // Previously captured v1 summaries remain readable with their original provenance and counts.
+  const legacyScope='ab'.repeat(32);
+  await p.query("INSERT INTO public.workspace_evaluations(slot,namespace,bucket,suite,dataset_hash,catalog_revision,totals,passes) VALUES(100,$1,0,'contracts.v1',$2,$3,ARRAY[11,5,8,5,10],ARRAY[11,5,8,5,10])",[legacyScope,'45bc867eb7a444c744d5b212fa317632ec0ea63debc883c7ccedcc25f1237d37','5c3b780474f121bfaf6a70da68f0b7c5a83b8d3c']);
+  const legacy=(await store.list(legacyScope))[0];assert.equal(legacy.version,'contracts.v1');assert.deepEqual(legacy.categories.map(x=>x.passed),[11,5,8,5,10]);
+
   const role='evaluation_lab_'+randomUUID().replaceAll('-',''),c=await p.connect();
   try{
    await c.query('CREATE ROLE '+role+' NOLOGIN NOSUPERUSER NOBYPASSRLS');
