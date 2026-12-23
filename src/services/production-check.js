@@ -9,7 +9,7 @@ import {validMemberId,parseIds} from './safety.service.js';
 const CHECK_PREFIX='integration-check-';
 const MAX_DAILY_CHECKS=20;
 // This is a per-app operator check budget, not an account-wide provider/spend quota.
-function dailyCheckLimit(env){
+export function dailyCheckLimit(env){
   const raw=env.PRODUCTION_CHECK_DAILY_LIMIT;
   if(raw===undefined)return MAX_DAILY_CHECKS;
   if(typeof raw!=='string'||! /^(?:[0-9]|1[0-9]|20)$/.test(raw))return null;

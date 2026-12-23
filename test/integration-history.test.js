@@ -41,7 +41,7 @@ test('actual dashboard browser script filters audit rows and preserves selection
  const ids={};for(const key of ['controls','member-rows','main','member-search','score-filter','status-filter','member-sort','reset-filter','empty-row','result-count','refresh-now','refresh-status','provider-check','check-results','history-filter','history-count'])ids[key]=new Element(key);
  ids.main.dataset={threshold:'85',live:'true'};ids['member-search'].value='';
  const old=[new Element('a','completed'),new Element('b','pending'),new Element('c','review')],next=[new Element('d','pending'),new Element('e','review')];
- const selectors=['.metrics','.trend','#updated-at','#ops-evidence','#provider-evidence','#audit-history-data'];
+ const selectors=['.metrics','.trend','#updated-at','#ops-evidence','#provider-evidence','#audit-history-data','#security-center'];
  function history(rows){const element=new Element('audit-history-data');element.dataset.historyAvailable='true';element.querySelectorAll=()=>rows;const empty=new Element('history-no-match');empty.hidden=true;element.querySelector=()=>empty;return element;}
  ids['audit-history-data']=history(old);const current={};for(const sel of selectors){current[sel]=sel==='#audit-history-data'?ids['audit-history-data']:new Element(sel);current[sel].replaceWith=next=>{current[sel]=next;if(sel==='#audit-history-data')ids['audit-history-data']=next;};}
  const parserResult={getElementById(id){if(id==='main')return {dataset:{live:'true'}};if(id==='member-rows')return {querySelector(){return new Element('empty-row');},querySelectorAll(){return [];}};},querySelector(sel){return sel==='#audit-history-data'?history(next):new Element(sel);},querySelectorAll(){return [];}};

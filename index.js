@@ -1,5 +1,6 @@
 import { isVerifiedPrivateChannel } from './src/services/private-channel.js';
 import { readIntegrationHistory } from './src/dashboard/integration-history.js';
+import { buildSecurityCenterStatus } from './src/dashboard/security-center.js';
 import { renderDashboard, renderViewerDashboard, demoDashboardView, dashboardHeaders, registerDashboardAssets } from './src/dashboard/render.js';
 import { verifyCRMWrite, runOperationsQA } from './src/services/operations-qa.js';
 import { answerOperationsQuestion, operationsQAResponse } from './src/services/operations-questions.js';
@@ -257,7 +258,8 @@ export class SlackAIAgent {
         const qa=!this.readOnly&&this.ready?(await client.query("SELECT started_at,finished_at,results FROM operations_qa_runs WHERE run_id NOT LIKE 'integration-check-%' ORDER BY started_at DESC LIMIT 1")).rows[0]:null;
         const providerHistory=!this.readOnly&&this.ready?await readIntegrationHistory(client):null;
         await client.query('COMMIT');
-        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected}));
+        const securityStatus=buildSecurityCenterStatus(this,process.env,{dashboardReadSucceeded:true});
+        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected,securityStatus}));
       } catch (error) {
         if(client)try{await client.query('ROLLBACK');}catch{}
         res.status(500).send('Dashboard unavailable');

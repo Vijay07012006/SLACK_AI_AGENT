@@ -29,9 +29,9 @@
  // Defense in depth for DOMParser/importNode: all updated fragments must be
  // inert, known HTML. Forbid event attributes, URLs, styles, SVG, frames,
  // forms and scripts even if server output unexpectedly contains them.
- const tags=new Set(['SECTION','ARTICLE','DIV','P','SPAN','STRONG','SMALL','H2','BUTTON','METER','UL','LI','TABLE','CAPTION','THEAD','TBODY','TR','TH','TD','TIME']);
+ const tags=new Set(['SECTION','ARTICLE','DIV','P','SPAN','STRONG','SMALL','H2','H3','BUTTON','METER','UL','LI','TABLE','CAPTION','THEAD','TBODY','TR','TH','TD','TIME']);
  const attributes=new Set(['id','class','role','tabindex','hidden','min','max','value','disabled','type','scope','colspan','datetime']);
- const safeIds=new Set(['updated-at','ops-evidence','provider-evidence','audit-history-data','history-no-match','empty-row']);
+ const safeIds=new Set(['updated-at','ops-evidence','provider-evidence','audit-history-data','history-no-match','empty-row','security-center']);
  function safeRefreshFragment(node){
   if(!node||node.nodeType!==1)return false;
   return [node,...node.querySelectorAll('*')].every(element=>{
@@ -73,7 +73,7 @@
     lockSession('/dashboard');return;
    }
    if(nextMain?.dataset.live!=='true'||(nextMain.dataset.session==='true')!==(root.dataset.session==='true')||(root.dataset.session==='true'&&nextMain.dataset.dashboardRole!=='owner'))throw Error('Unexpected data');
-   const selectors=['.metrics','#updated-at','#ops-evidence','#provider-evidence','#audit-history-data'];if(hasMemberUI)selectors.push('.trend');
+   const selectors=['.metrics','#updated-at','#ops-evidence','#provider-evidence','#audit-history-data','#security-center'];if(hasMemberUI)selectors.push('.trend');
    for(const sel of selectors)if(!safeRefreshFragment(next.querySelector(sel))||!document.querySelector(sel))throw Error('Unexpected data');
    const newRows=next.getElementById('member-rows');if(hasMemberUI&&(!newRows||!newRows.querySelector('#empty-row')||Array.from(newRows.querySelectorAll('.member-row')).some(row=>!safeRefreshFragment(row))))throw Error('Unexpected data');
    const newBuckets=Array.from(next.querySelectorAll('.bucket[data-filter]'));if(newBuckets.length!==buttons.length||newBuckets.some(node=>!safeRefreshFragment(node)))throw Error('Unexpected data');
