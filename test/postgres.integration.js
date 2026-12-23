@@ -131,6 +131,65 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
    await p.query('DROP ROLE IF EXISTS '+role).catch(()=>{});
   }
  }
+ // Signed GitHub evidence store: all fixtures are fictional and local.
+ {
+  const {createGithubReleaseStore,readGithubReleaseEvidence}=await import('../src/services/github-release-events.js');
+  const {randomBytes}=await import('node:crypto');
+  const pScope=randomBytes(32).toString('hex'),qScope=randomBytes(32).toString('hex');
+  const store=createGithubReleaseStore(p),at=new Date(Date.now()-5000).toISOString().slice(0,19)+'Z';
+  const record={deliveryId:randomUUID(),runId:80001,attempt:1,sha:'a'.repeat(40),conclusion:'success',updatedAt:at};
+  const counts=await Promise.all(Array.from({length:8},()=>store.record(pScope,record)));
+  assert.equal(counts.filter(x=>x==='stored').length,1);assert.equal(counts.filter(x=>x==='duplicate').length,7);
+  assert.equal(await store.record(pScope,{...record,deliveryId:randomUUID()}),'duplicate');
+  assert.equal(await store.record(pScope,{...record,deliveryId:randomUUID(),conclusion:'failure'}),'conflict');
+  assert.equal(await store.record(pScope,{...record,runId:80002}),'conflict');
+  assert.equal(await store.record(qScope,{...record,deliveryId:randomUUID()}),'capacity_or_conflict');
+  assert.equal(await store.record(pScope,{...record,deliveryId:randomUUID(),attempt:2,conclusion:'failure'}),'stored');
+  assert.equal(await store.record(qScope,{...record,deliveryId:randomUUID(),runId:80003}),'stored');
+  assert.equal(await store.record(pScope,{...record,deliveryId:randomUUID(),runId:80004,updatedAt:new Date(Date.now()-25*3600000).toISOString().slice(0,19)+'Z'}),'invalid');
+  const evidence=async scope=>{
+   const c=await p.connect();
+   try{await c.query('BEGIN READ ONLY');const r=await readGithubReleaseEvidence(c,scope);await c.query('COMMIT');return r;}
+   finally{await c.query('ROLLBACK').catch(()=>{});c.release();}
+  };
+  const a=await evidence(pScope),b=await evidence(qScope);
+  assert.equal(a.length,2);assert.deepEqual(a.map(x=>x.attempt),[2,1]);assert.equal(b.length,1);assert.equal(b[0].runId,80003);
+  assert.doesNotMatch(JSON.stringify(a),/deliveryId|namespace/);
+  const role='release_lab_'+randomUUID().replaceAll('-','');const c=await p.connect();
+  try{
+   await c.query('CREATE ROLE '+role+' NOLOGIN NOSUPERUSER NOBYPASSRLS');
+   await c.query('GRANT USAGE ON SCHEMA public TO '+role);
+   await c.query('GRANT SELECT,INSERT,DELETE ON public.github_release_events TO '+role);
+   await c.query('SET ROLE '+role);
+   assert.equal((await c.query('SELECT count(*)::int AS n FROM public.github_release_events')).rows[0].n,0);
+   await c.query('BEGIN');
+   await c.query("SELECT set_config('slack_agent.github_release_namespace',$1,true)",[pScope]);
+   assert.equal((await c.query('SELECT count(*)::int AS n FROM public.github_release_events')).rows[0].n,2);
+   assert.equal((await c.query('DELETE FROM public.github_release_events WHERE namespace=$1',[qScope])).rowCount,0);
+   await assert.rejects(c.query("INSERT INTO public.github_release_events(slot,namespace,delivery_id,run_id,attempt,head_sha,conclusion,updated_at) VALUES(400,$1,$2,90000,1,$3,'success',now())",[qScope,randomUUID(),'b'.repeat(40)]),e=>e.code==='42501');
+   await c.query('ROLLBACK');
+   assert.equal((await c.query('SELECT count(*)::int AS n FROM public.github_release_events')).rows[0].n,0);
+  }finally{
+   await c.query('ROLLBACK').catch(()=>{});await c.query('RESET ROLE').catch(()=>{});
+   await c.query('REVOKE ALL ON public.github_release_events FROM '+role).catch(()=>{});
+   await c.query('REVOKE USAGE ON SCHEMA public FROM '+role).catch(()=>{});
+   await c.query('DROP ROLE IF EXISTS '+role).catch(()=>{});c.release();
+  }
+  // A global slot cap cannot be bypassed by changing namespace or delivery ID.
+  await p.query(`INSERT INTO public.github_release_events(slot,namespace,delivery_id,run_id,attempt,head_sha,conclusion,updated_at)
+   SELECT n,$1,md5('release-fixture-'||n)::uuid,100000+n,1,$2,'success',clock_timestamp()
+   FROM generate_series(1,500) n WHERE NOT EXISTS(SELECT 1 FROM public.github_release_events e WHERE e.slot=n)`,[pScope,'b'.repeat(40)]);
+  assert.equal((await p.query('SELECT count(*)::int AS n FROM public.github_release_events')).rows[0].n,500);
+  const newEvent={...record,deliveryId:randomUUID(),runId:80005};
+  assert.equal(await store.record(qScope,newEvent),'capacity_or_conflict');
+  assert.equal(await store.record(pScope,record),'duplicate');
+  // Only expired dedicated evidence is pruned, never a fresh replay fence.
+  await p.query("UPDATE public.github_release_events SET updated_at=clock_timestamp()-INTERVAL '8 days' WHERE slot=500");
+  assert.equal(await store.record(qScope,newEvent),'stored');
+  assert.equal((await p.query('SELECT count(*)::int AS n FROM public.github_release_events')).rows[0].n,500);
+  assert.equal((await evidence(qScope)).length,2);
+  assert.equal((await p.query('SELECT count(*)::int AS n FROM public.member_analyses')).rows[0].n,1);
+ }
  // Dedicated display-preference namespace and ordinary-role RLS proof.
  {
   const {createWorkspacePreferenceStore,verifiedWorkspaceNamespace}=await import('../src/services/workspace-preferences.js');

@@ -1,3 +1,4 @@
+import {registerGithubReleaseWebhook,githubReleaseScope,readGithubReleaseEvidence,releaseEventConfig} from './src/services/github-release-events.js';
 import {createOptionalTenantRuntime,tenantAccessStatus} from './src/services/slack-tenant-identity.js';
 import { registerWorkspacePreferences,verifiedWorkspaceNamespace } from './src/services/workspace-preferences.js';
 import { observabilityFor,observeOwnerMutation,observeCommandResult } from './src/services/observability.js';
@@ -266,6 +267,7 @@ export class SlackAIAgent {
     registerDashboardSessionRoutes(this.app,sessionStore,express.urlencoded({extended:false,limit:"6kb",parameterLimit:2}),process.env,{passkeysAvailable});
     registerOperationsActions(this.app,this,auth(),sessionMutationOrigin());
     const workspacePreferencesAvailable=registerWorkspacePreferences(this.app,this,auth(),express.json({limit:'512b',strict:true}));
+    registerGithubReleaseWebhook(this.app,this,express.raw({type:'application/json',limit:'256kb',inflate:false}));
     this.app.get("/demo",(_req,res)=>process.env.DEMO_ENABLED==="true"?dashboardHeaders(res).send(renderDashboard(demoDashboardView())):res.sendStatus(404));
 
     // Health check
@@ -315,9 +317,20 @@ export class SlackAIAgent {
         });
         const qa=!this.readOnly&&this.ready?(await client.query("SELECT started_at,finished_at,results FROM operations_qa_runs WHERE run_id NOT LIKE 'integration-check-%' ORDER BY started_at DESC LIMIT 1")).rows[0]:null;
         const providerHistory=!this.readOnly&&this.ready?await readIntegrationHistory(client):null;
+        let githubRelease=null;
+        if(req.dashboardSession===true){
+          const scope=githubReleaseScope(this);
+          githubRelease={status:scope?'available':releaseEventConfig(process.env)?'unavailable':'disabled',events:[]};
+          if(scope){
+            await client.query('SAVEPOINT github_release_read');
+            try{githubRelease.events=await readGithubReleaseEvidence(client,scope);}
+            catch{await client.query('ROLLBACK TO SAVEPOINT github_release_read');githubRelease.status='unavailable';}
+            await client.query('RELEASE SAVEPOINT github_release_read');
+          }
+        }
         await client.query('COMMIT');
         const securityStatus=buildSecurityCenterStatus(this,process.env,{dashboardReadSucceeded:true});
-        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected,securityStatus,observability:req.dashboardSession===true?observabilityFor(this).snapshot():null,passkeyEnabled:req.dashboardSession===true&&passkeysAvailable(),workspacePreferencesEnabled:req.dashboardSession===true&&workspacePreferencesAvailable()}));
+        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected,securityStatus,githubRelease,observability:req.dashboardSession===true?observabilityFor(this).snapshot():null,passkeyEnabled:req.dashboardSession===true&&passkeysAvailable(),workspacePreferencesEnabled:req.dashboardSession===true&&workspacePreferencesAvailable()}));
       } catch (error) {
         if(client)try{await client.query('ROLLBACK');}catch{}
         res.status(500).send('Dashboard unavailable');
