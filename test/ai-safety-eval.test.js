@@ -1,6 +1,7 @@
 // Deterministic contract evaluation: no model, network, credentials, or production data.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import {
   answerOperationsQuestion,
   selectOperationsEvidence,
@@ -170,13 +171,21 @@ for (const [label, fields] of ineligibleNotes) {
   });
 }
 
+// Build user-info negative cases at runtime with disposable local test data.
+// Both use the otherwise-valid permalink, isolating the rejected URL property.
+const userInfoLink = property => {
+  const url = new URL(permalink);
+  url[property] = randomBytes(16).toString('hex');
+  return url.href;
+};
+
 const invalidLinks = [
   ['plain HTTP', 'http://example.slack.com' + path],
   ['lookalike host', 'https://example.slack.com.example.invalid' + path],
   ['foreign host', 'https://example.invalid' + path],
   ['lookalike Slack suffix', 'https://example-slack.com' + path],
-  ['username', 'https://example@slack.com' + path],
-  ['password', 'https://example:synthetic@slack.com' + path],
+  ['username', userInfoLink('username')],
+  ['password', userInfoLink('password')],
   ['nondefault port', 'https://example.slack.com:8443' + path],
   ['query string', permalink + '?example=1'], ['fragment', permalink + '#example'],
   ['wrong channel', permalink.replace(channel, 'COTHER')],

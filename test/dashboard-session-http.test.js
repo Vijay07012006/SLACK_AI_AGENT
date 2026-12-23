@@ -45,7 +45,7 @@ test('real dashboard HTTP session routes fail closed, preserve role boundaries a
    const loginGet=await req('/login',{headers:{...browser,authorization:basic('admin',owner)}});assert.equal(loginGet.status,200);assert.match(await loginGet.text(),/name="password"/);assert.equal(calls.length,0);
    assert.equal((await login('admin',owner,{origin:'https://forged.example.invalid','x-forwarded-host':'agent.example.invalid'})).status,403);
    assert.equal((await login('admin',owner,{'sec-fetch-site':'cross-site'})).status,403);
-   assert.equal((await req('/login',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:'username=admin&password='+owner})).status,403);
+   assert.equal((await req('/login',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({username:'admin',password:owner})})).status,403);
    assert.equal(calls.length,0);
    const bad=await login('admin','<script>alert(1)</script>');assert.equal(bad.status,401);assert.doesNotMatch(await bad.text(),/<script|alert\(1\)/);assert.deepEqual(calls.splice(0),['reserve:owner']);
    denied=true;const limit=await login('admin',owner);assert.equal(limit.status,429);assert.equal(limit.headers.get('set-cookie'),null);assert.deepEqual(calls.splice(0),['reserve:owner']);denied=false;
