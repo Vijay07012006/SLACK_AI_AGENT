@@ -5,6 +5,7 @@ import { renderDashboard, renderViewerDashboard, demoDashboardView, dashboardHea
 import { verifyCRMWrite, runOperationsQA } from './src/services/operations-qa.js';
 import { answerOperationsQuestion, operationsQAResponse } from './src/services/operations-questions.js';
 import { answerProjectDocs, projectDocsResponse } from './src/services/project-docs.js';
+import { incidentTriage, incidentTriageResponse } from './src/services/incident-triage.js';
 import { releaseIntelligence, releaseIntelligenceResponse } from './src/services/release-intelligence.js';
 import { checkProduction } from './src/services/production-check.js';
 import { checkSlackHistoryScope } from './src/services/slack-scope-check.js';
@@ -151,6 +152,12 @@ export class SlackAIAgent {
       if (this.stopping || !isOperator(command.user_id, command.channel_id)) { await say("Not authorized for private operations."); return; }
       try {
         const text = (command.text || "").trim();
+        // Status-only bounded ledger review; no provider check or mutation.
+        if (/^triage(?:\s|$)/i.test(text)) {
+          const result=await incidentTriage(this,{userId:command.user_id,channelId:command.channel_id,text});
+          await say(incidentTriageResponse(result));
+          return;
+        }
         // Fixed public repository release evidence; never an arbitrary URL.
         if (/^release(?:\s|$)/i.test(text)) {
           const result=await releaseIntelligence(this.webClient,{userId:command.user_id,channelId:command.channel_id,text,ready:this.ready,stopping:this.stopping});
@@ -190,7 +197,7 @@ export class SlackAIAgent {
 
         // Operator access does not establish the data subject's consent.
         // No lookup (including historical records), inference, research or write.
-        await say("Member analysis is disabled pending a verified purpose-specific consent workflow. Use /analyze ask for operational notes or /analyze docs help for project documentation, or /analyze release for public CI evidence.");
+        await say("Member analysis is disabled pending a verified purpose-specific consent workflow. Use /analyze ask for operational notes or /analyze docs help for project documentation, or /analyze release for public CI evidence, or /analyze triage for recorded operational incident evidence.");
 
       } catch (error) {
         logger.error('Error in /analyze command');

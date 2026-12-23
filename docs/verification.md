@@ -88,6 +88,10 @@ The [synthetic worker laboratory](synthetic-worker.md) is an explicit local disp
 
 The preceding merged [PR #12](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/12) baseline (commit `04bc4bcbf16f78c44382a3f39b5b5e4b6e02099c`) recorded 188 offline tests and [four successful CI jobs](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51298094316). The new [owner-only center](security-reliability-center.md) separates configuration and last-known state from completed diagnostic evidence. Its 193 local offline regression tests passed, and [PR #13 exact-head CI](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51316219569) completed all four jobs successfully before merge to main. Deployment and live authenticated behavior remain separate evidence; neither a fixture nor an earlier production receipt proves current provider health or owner browser login.
 
-## Public release intelligence candidate
+## Public release intelligence merged baseline
 
-See [release intelligence](release-intelligence.md) for the fixed repository, authorization boundary, bounded GETs, abstention behavior and mock-only verification. Exact integrated CI, deployment and any live command result remain separate gates.
+See [release intelligence](release-intelligence.md) for the fixed repository, authorization boundary, bounded GETs, abstention behavior and mock-only verification. [PR #14](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/14) recorded 199 local offline tests, both isolated PostgreSQL suites, and [four successful exact-head CI jobs](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51317521534). Deployment and any live command result remain separate gates.
+
+## Private incident triage candidate
+
+See [incident triage](incident-triage.md) for read-only ledger access, deterministic manual advice, timeout/cooldown behavior and test boundaries. Exact integrated CI and production behavior remain separate verification gates.
