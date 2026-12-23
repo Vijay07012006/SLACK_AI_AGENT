@@ -190,6 +190,71 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
   assert.equal((await evidence(qScope)).length,2);
   assert.equal((await p.query('SELECT count(*)::int AS n FROM public.member_analyses')).rows[0].n,1);
  }
+ // Durable workflow state machine with actual scoped SQL, fencing and
+ // recovery. No provider requests or production records are used.
+ {
+  const {createWorkflowStore,executeWorkflow,WORKFLOW_STEPS,evaluateWorkflowStep}=await import('../src/services/workflow-engine.js');
+  const {randomBytes}=await import('node:crypto');
+  const a=randomBytes(32).toString('hex'),b=randomBytes(32).toString('hex'),store=createWorkflowStore(p);
+  const id=randomUUID(),proposal={id,steps:[...WORKFLOW_STEPS],dueAt:null};
+  assert.deepEqual(await store.get(a,id),null);assert.equal((await store.propose(a,{...proposal,steps:['database','unsafe']})).status,'invalid');
+  const created=await Promise.all(Array.from({length:8},()=>store.propose(a,proposal)));
+  assert.equal(created.filter(x=>x.status==='created').length,1);assert.equal(created.filter(x=>x.status==='existing').length,7);
+  assert.equal((await store.propose(a,{...proposal,steps:['database']})).status,'conflict');
+  assert.equal((await store.propose(b,proposal)).status,'capacity_or_conflict');
+  assert.equal(await store.get(b,id),null);assert.equal((await store.transition(b,id,0,'approve')).status,'conflict');
+  assert.equal(await store.claim(a,id,0),null);
+  const approvals=await Promise.all(Array.from({length:5},()=>store.transition(a,id,0,'approve')));
+  assert.equal(approvals.filter(x=>x.status==='changed').length,1);assert.equal((await store.get(a,id)).state,'approved');
+  assert.equal(await store.claim(a,id,1),null);assert.equal((await store.transition(a,id,0,'confirm')).status,'conflict');
+  assert.equal((await store.transition(a,id,1,'confirm')).status,'changed');
+  const claimed=await Promise.all(Array.from({length:8},()=>store.claim(a,id,2)));
+  const first=claimed.find(Boolean);assert.equal(claimed.filter(Boolean).length,1);assert.equal(first.step,'database');assert.equal(first.attempt,1);
+  assert.equal(await store.settle(b,first,'passed'),false);assert.equal(await store.settle(a,{...first,token:randomUUID()},'passed'),false);
+  assert.equal(await store.settle(a,first,'failure'),false);
+  await p.query("UPDATE public.workspace_workflow_runs SET lease_until=clock_timestamp()-INTERVAL '1 second' WHERE run_id=$1",[id]);
+  assert.equal((await store.get(a,id)).state,'recoverable');assert.equal(await store.claim(a,id,2),null);
+  const recovered=await store.claim(a,id,3);assert.ok(recovered);assert.equal(recovered.attempt,2);
+  assert.equal(await store.settle(a,first,'passed'),false);
+  assert.equal(await store.settle(a,recovered,await evaluateWorkflowStep({pool:p},a,'database',{})),true);
+  const partial=await store.get(a,id);assert.equal(partial.currentStep,1);assert.deepEqual(partial.results,['passed']);
+  const done=await executeWorkflow(store,{pool:p},a,id,partial.version,{env:{},scopeNow:()=>a});
+  assert.equal(done.run.state,'completed');assert.deepEqual(done.run.results,['passed','not_configured','none']);assert.equal(done.run.totalAttempts,4);
+  assert.equal((await executeWorkflow(store,{pool:p},a,id,partial.version,{env:{},scopeNow:()=>a})).status,'conflict');
+  assert.doesNotMatch(JSON.stringify(await store.list(a)),/claim_token|claimToken|namespace|lease_until/);
+  assert.deepEqual(await store.list(b),[]);
+  // Future due time cannot claim early; fixture-only clock advancement.
+  const scheduled=randomUUID(),future=new Date(Date.now()+3600000).toISOString();
+  assert.equal((await store.propose(a,{id:scheduled,steps:['database'],dueAt:future})).status,'created');
+  await store.transition(a,scheduled,0,'approve');await store.transition(a,scheduled,1,'confirm');
+  assert.equal((await store.get(a,scheduled)).due,false);assert.equal(await store.claim(a,scheduled,2),null);
+  await p.query("UPDATE public.workspace_workflow_runs SET due_at=created_at,requested_due_at=created_at,expires_at=created_at+INTERVAL '24 hours' WHERE run_id=$1",[scheduled]);
+  const attempt1=await store.claim(a,scheduled,2);assert.ok(attempt1);
+  assert.equal(await store.settle(a,attempt1,null),true);let run=await store.get(a,scheduled);assert.equal(run.state,'queued');assert.equal(run.stepAttempts,1);
+  const attempt2=await store.claim(a,scheduled,run.version);assert.ok(attempt2);
+  assert.equal(await store.settle(a,attempt2,null),true);run=await store.get(a,scheduled);assert.equal(run.state,'failed');assert.equal(run.totalAttempts,2);assert.equal(await store.claim(a,scheduled,run.version),null);
+  // An expired second lease yields a terminal effective failure, no third claim.
+  const crash=randomUUID();await store.propose(a,{id:crash,steps:['database'],dueAt:null});await store.transition(a,crash,0,'approve');await store.transition(a,crash,1,'confirm');
+  const c1=await store.claim(a,crash,2);await store.settle(a,c1,null);const c2=await store.claim(a,crash,4);assert.ok(c2);
+  await p.query("UPDATE public.workspace_workflow_runs SET lease_until=clock_timestamp()-INTERVAL '1 second' WHERE run_id=$1",[crash]);
+  assert.equal((await store.get(a,crash)).state,'failed');assert.equal(await store.claim(a,crash,5),null);assert.equal(await store.settle(a,c2,'passed'),false);
+  const cancel=randomUUID();await store.propose(a,{id:cancel,steps:['database'],dueAt:null});await store.transition(a,cancel,0,'cancel');assert.equal((await p.query('SELECT state FROM public.workspace_workflow_runs WHERE run_id=$1',[crash])).rows[0].state,'failed');assert.equal((await store.get(a,cancel)).state,'cancelled');assert.equal(await store.claim(a,cancel,1),null);
+  // Real non-bypass RLS verifies missing context and scope mismatch.
+  const role='workflow_lab_'+randomUUID().replaceAll('-',''),c=await p.connect();
+  try{
+   await c.query('CREATE ROLE '+role+' NOLOGIN NOSUPERUSER NOBYPASSRLS');
+   await c.query('GRANT USAGE ON SCHEMA public TO '+role);await c.query('GRANT SELECT,UPDATE ON public.workspace_workflow_runs TO '+role);
+   await c.query('SET ROLE '+role);assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_workflow_runs')).rows[0].n,0);
+   await c.query('BEGIN');await c.query("SELECT set_config('slack_agent.workflow_namespace',$1,true)",[b]);
+   assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_workflow_runs')).rows[0].n,0);
+   assert.equal((await c.query("UPDATE public.workspace_workflow_runs SET version=version+1 WHERE run_id=$1",[id])).rowCount,0);await c.query('ROLLBACK');
+   await c.query('BEGIN');await c.query("SELECT set_config('slack_agent.workflow_namespace',$1,true)",[a]);
+   assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_workflow_runs')).rows[0].n,4);await c.query('COMMIT');
+  }finally{await c.query('ROLLBACK').catch(()=>{});await c.query('RESET ROLE').catch(()=>{});await c.query('REVOKE ALL ON public.workspace_workflow_runs FROM '+role).catch(()=>{});await c.query('REVOKE USAGE ON SCHEMA public FROM '+role).catch(()=>{});await c.query('DROP ROLE IF EXISTS '+role).catch(()=>{});c.release();}
+  const capped=await Promise.all(Array.from({length:12},()=>store.propose(b,{id:randomUUID(),steps:['database'],dueAt:null})));
+  assert.equal(capped.filter(x=>x.status==='created').length,10);assert.equal(capped.filter(x=>x.status==='capacity').length,2);
+  assert.equal((await store.list(b)).length,10);assert.equal((await p.query('SELECT count(*)::int AS n FROM public.member_analyses')).rows[0].n,1);
+ }
  // Dedicated display-preference namespace and ordinary-role RLS proof.
  {
   const {createWorkspacePreferenceStore,verifiedWorkspaceNamespace}=await import('../src/services/workspace-preferences.js');
