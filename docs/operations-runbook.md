@@ -32,6 +32,8 @@ Keep `AUTO_ENABLED`, `AUTO_DM_ENABLED`, `MEMBER_ANALYSIS_ENABLED`, `CHANNEL_NOTI
 
 ## Durable operator provider checks
 
+A database-backed rolling 24-hour maximum of 20 explicit operator checks (including uncertain/pending claims) is enforced before the five-minute cooldown. `PRODUCTION_CHECK_DAILY_LIMIT` can lower it from 0–20; invalid values fail closed. Each attempted provider records a bounded elapsed time in milliseconds in `durationsMs` alongside status-only audit outcomes. This is an app-level diagnostic budget, not an account-wide API usage or cost guarantee.
+
 The dashboard uses an accessible in-app confirmation before requests, shows fixed per-provider outcomes and a separate latest completed status-only check. Slack reports use Block Kit with fallback text; email reports include responsive HTML and equivalent plain text. The interface distinguishes provider acceptance from confirmed mailbox delivery. No external fonts, tracking pixels, or premium assets are required.
 
 - The authenticated `POST /ops/self-test` route requires the explicit `X-Agent-Check: run` header and a ready service. The upgrade stores a durable rolling five-minute claim in `operations_qa_runs` using a reserved integration-check- run ID, separate from operator-configured synthetic QA IDs. It records status-only outcomes, not note text, message bodies, personal data, credentials or provider identifiers.

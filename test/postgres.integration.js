@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { randomUUID } from 'node:crypto';
 const raw=process.env.SLACK_AGENT_TEST_DATABASE_URI;
 if(!raw)throw Error('Dedicated test database URI required');
 const uri=new URL(raw);
@@ -19,6 +20,58 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  const server=legacyAgent.app.listen(0,'127.0.0.1');
  try{await new Promise(r=>server.once('listening',r));const response=await fetch('http://127.0.0.1:'+server.address().port+'/dashboard',{headers:{authorization:'Bearer '+process.env.DASHBOARD_TOKEN}});assert.equal(response.status,200);assert.match(await response.text(),/Synthetic legacy/);assert.equal((await p.query("SELECT COUNT(*) AS count FROM information_schema.columns WHERE table_name='member_analyses' AND column_name='crm_sync_state'")).rows[0].count,'0');}finally{await new Promise(r=>server.close(r));delete process.env.DASHBOARD_TOKEN;}
  await Promise.all([db.initDatabase(),db.initDatabase()]);
+ // Real queue claims across independent pools; only synthetic metadata, no providers.
+ const {createDurableQueue,JOB_TYPE}=await import('../src/services/durable-queue.js');
+ const {Pool}= (await import('pg')).default;
+ const workerPoolA=new Pool({connectionString:raw,ssl:false,max:3});
+ const workerPoolB=new Pool({connectionString:raw,ssl:false,max:3});
+ try {
+   const queueA=createDurableQueue(workerPoolA),queueB=createDurableQueue(workerPoolB);
+   const ownerA=randomUUID(),ownerB=randomUUID(),jobId=randomUUID();
+   const input={id:jobId,type:JOB_TYPE,payload:{seed:7},maxAttempts:2};
+   const enqueues=await Promise.all([queueA.enqueue(input),queueB.enqueue(input)]);
+   assert.deepEqual(enqueues.map(j=>j.id),[jobId,jobId]);
+   await assert.rejects(queueB.enqueue({...input,payload:{seed:8}}),/Idempotency key conflict/);
+   await assert.rejects(queueA.enqueue({...input,type:'slack.send'}),TypeError);
+   const claims=await Promise.all([queueA.claim(ownerA,1),queueB.claim(ownerB,1)]);
+   assert.equal(claims.filter(Boolean).length,1);
+   const first=claims.find(Boolean);
+   assert.equal(first.attempts,1);
+   // Lease expiry is controlled in the disposable database, simulating a restart.
+   await p.query("UPDATE durable_jobs SET lease_until=clock_timestamp()-INTERVAL '1 second' WHERE id=$1",[jobId]);
+   const stale={id:jobId,owner:first.lease_owner,token:first.claim_token,outcome:'completed'};
+   assert.equal(await queueA.settle(stale),null);
+   const reclaimer=createDurableQueue(workerPoolB);
+   const second=await reclaimer.claim(ownerB,30);
+   assert.equal(second.id,jobId);assert.equal(second.attempts,2);
+   assert.notEqual(second.claim_token,first.claim_token);
+   assert.equal(await queueA.settle(stale),null);
+   assert.equal(await queueA.settle({id:jobId,owner:ownerA,token:second.claim_token,outcome:'completed'}),null);
+   const finished=await reclaimer.settle({id:jobId,owner:ownerB,token:second.claim_token,outcome:'completed'});
+   assert.equal(finished.result,49);assert.equal(finished.state,'completed');
+   assert.equal((await queueA.enqueue(input)).state,'completed');
+   assert.equal(await queueA.claim(ownerA),null);
+   const uncertainId=randomUUID();
+   await queueB.enqueue({...input,id:uncertainId});
+   const u=await queueB.claim(ownerB);
+   assert.equal((await queueB.settle({id:u.id,owner:ownerB,token:u.claim_token,outcome:'uncertain'})).state,'uncertain');
+   assert.equal(await queueA.claim(ownerA),null);
+   const retryId=randomUUID();
+   await queueA.enqueue({...input,id:retryId});
+   const r=await queueA.claim(ownerA);
+   assert.equal((await queueA.settle({id:r.id,owner:ownerA,token:r.claim_token,outcome:'retry'})).state,'queued');
+   const r2=await queueB.claim(ownerB);
+   assert.equal(r2.attempts,2);
+   assert.equal((await queueB.settle({id:r2.id,owner:ownerB,token:r2.claim_token,outcome:'retry'})).state,'failed');
+   const expiredId=randomUUID();
+   await queueA.enqueue({...input,id:expiredId,maxAttempts:1});
+   await queueA.claim(ownerA);
+   await p.query("UPDATE durable_jobs SET lease_until=clock_timestamp()-INTERVAL '1 second' WHERE id=$1",[expiredId]);
+   assert.equal(await queueB.claim(ownerB),null);
+   assert.equal((await p.query('SELECT state FROM durable_jobs WHERE id=$1',[expiredId])).rows[0].state,'failed');
+   assert.equal((await p.query("SELECT COUNT(*) FROM durable_jobs WHERE job_type <> 'synthetic.square.v1'")).rows[0].count,'0');
+ } finally {await Promise.all([workerPoolA.end(),workerPoolB.end()]);}
+
  // Exercise the real transaction-scoped advisory lock across multiple DB clients.
  // All external providers are explicitly stubbed/disabled; this never sends mail.
  const {checkProduction}=await import('../src/services/production-check.js');
@@ -37,7 +90,10 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  assert.equal(qaRows.rowCount,1);
  assert.match(qaRows.rows[0].run_id,/^integration-check-[0-9a-f-]{36}$/);
  assert.ok(qaRows.rows[0].finished_at);
- assert.deepEqual(qaRows.rows[0].results,{database:'passed',slack:'passed',groq:'passed',sheets:'not_configured',email:'not_configured',privateChannel:'verified'});
+ const {durationsMs,...persistedStatuses}=qaRows.rows[0].results;
+ assert.deepEqual(persistedStatuses,{database:'passed',slack:'passed',groq:'passed',sheets:'not_configured',email:'not_configured',privateChannel:'verified'});
+ assert.deepEqual(Object.keys(durationsMs).sort(),['database','groq','privateChannel','slack']);
+ for(const ms of Object.values(durationsMs)) assert(Number.isInteger(ms) && ms>=0 && ms<=60000);
  // Validate the production history query on the disposable DB: stable tie order,
  // bounded rows, fixed statuses and separation from synthetic QA runs.
  const {readIntegrationHistory}=await import('../src/dashboard/integration-history.js');
@@ -50,6 +106,14 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  assert.equal(history[1].results.groq,null);
  assert(!Object.hasOwn(history[1],'run_id'));assert(!Object.hasOwn(history[1].results,'providerId'));
  assert(!JSON.stringify(history).includes('FORBIDDEN'));assert(!JSON.stringify(history).includes('INVALID_VALUE'));
+ // Existing fresh claim + 19 ten-minute-old claims reaches the rolling budget.
+ // Pending and completed rows count; the 2-day-old history cannot affect it.
+ await p.query("INSERT INTO operations_qa_runs(run_id,started_at,finished_at,results) SELECT 'integration-check-budget-fixture-'||i,NOW()-INTERVAL '10 minutes',CASE WHEN i%2=0 THEN NULL ELSE NOW()-INTERVAL '9 minutes' END,'{}'::jsonb FROM generate_series(1,19) i");
+ const budgetResult=await checkProduction(qaAgent(),qaEnv);
+ assert.equal(budgetResult.skipReason,'daily_budget');
+ assert.equal(qaPosts,1);
+ assert.equal((await p.query("SELECT COUNT(*)::int AS count FROM operations_qa_runs WHERE run_id LIKE 'integration-check-%' AND started_at >= NOW()-INTERVAL '24 hours'")).rows[0].count,20);
+
 
 
  const old=await db.getMemberById('ULEGACY');assert.equal(old.fit_score,12);for(const k of ['auto_action','crm_sync_state','review_state','follow_up_claimed_at','follow_up_notified_at'])assert.ok(k in old,k);

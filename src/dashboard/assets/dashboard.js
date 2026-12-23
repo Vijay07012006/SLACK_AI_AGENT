@@ -78,7 +78,10 @@
    if(!checks||typeof checks!=='object'||Array.isArray(checks))throw Error('Unexpected response');
    const allSkipped=['groq','sheets','slack','email'].every(key=>checks[key]==='not_attempted');
    if(allSkipped){
-    showResult('caution',checks.database==='passed'?'No new provider check was started. A durable claim is active or recent; wait at least five minutes and inspect the previous delivery.':'The check could not acquire a database claim. No provider requests were attempted. Inspect service status before retrying.',checks);return;
+    if(checks.skipReason==='daily_budget')showResult('caution','Daily integration-check budget reached. No provider requests were attempted. Wait until the rolling 24-hour window clears; repeated retries will not start another check.',checks);
+    else if(checks.skipReason==='claim_unavailable')showResult('caution','The check could not acquire a database claim. No provider requests were attempted. Inspect service status and configuration before retrying.',checks);
+    else showResult('caution',checks.database==='passed'?'No new provider check was started. A durable claim is active or recent; wait at least five minutes and inspect the previous delivery.':'The check could not acquire a database claim. No provider requests were attempted. Inspect service status before retrying.',checks);
+    return;
    }
    const states=keys.map(key=>stateFor(checks[key]));
    if(states.includes('uncertain')||states.includes('unknown'))showResult('caution','Some results are uncertain or unreported. Inspect Slack and your configured inbox before retrying; do not assume delivery.',checks);
