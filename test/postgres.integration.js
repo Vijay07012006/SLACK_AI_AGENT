@@ -20,6 +20,82 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  const server=legacyAgent.app.listen(0,'127.0.0.1');
  try{await new Promise(r=>server.once('listening',r));const response=await fetch('http://127.0.0.1:'+server.address().port+'/dashboard',{headers:{authorization:'Bearer '+process.env.DASHBOARD_TOKEN}});assert.equal(response.status,200);assert.doesNotMatch(await response.text(),/Synthetic legacy/);assert.equal((await p.query("SELECT COUNT(*) AS count FROM information_schema.columns WHERE table_name='member_analyses' AND column_name='crm_sync_state'")).rows[0].count,'0');}finally{await new Promise(r=>server.close(r));delete process.env.DASHBOARD_TOKEN;}
  await Promise.all([db.initDatabase(),db.initDatabase()]);
+ // A genuine separate login exercises the tenant authorization boundary.
+ // All IDs, memberships, credentials and role changes below are disposable.
+ {
+  const {createTenantAccessStore,assertTenantRuntime}=await import('../src/services/tenant-access.js');
+  const {randomBytes}=await import('node:crypto');
+  const {default:pg}=await import('pg');
+  const a=randomUUID(),b=randomUUID(),suspended=randomUUID(),owner=randomUUID(),admin=randomUUID(),operator=randomUUID(),viewer=randomUUID(),revoked=randomUUID(),stranger=randomUUID();
+  const role='tenant_lab_'+randomUUID().replaceAll('-','');
+  const password=randomBytes(32).toString('hex');
+  const local=new URL(raw);local.username=role;local.password=password;
+  const ordinary=new pg.Pool({connectionString:local.toString(),ssl:false,max:2});
+  try{
+   await p.query('CREATE ROLE '+role+' LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD '+ "'"+password+"'");
+   await p.query('GRANT USAGE ON SCHEMA agent_tenant TO '+role);
+   await p.query('GRANT SELECT ON agent_tenant.workspaces,agent_tenant.memberships TO '+role);
+   await p.query("INSERT INTO agent_tenant.workspaces(id,state) VALUES($1,'active'),($2,'active'),($3,'suspended')",[a,b,suspended]);
+   await p.query("INSERT INTO agent_tenant.memberships(workspace_id,principal_id,role,state) VALUES($1,$4,'owner','active'),($1,$5,'admin','active'),($1,$6,'operator','active'),($1,$7,'viewer','active'),($1,$8,'owner','revoked'),($2,$4,'viewer','active'),($3,$4,'owner','active')",[a,b,suspended,owner,admin,operator,viewer,revoked]);
+   const store=createTenantAccessStore(ordinary);
+   assert.deepEqual(await store.resolve(owner,a,'workflow.approve'),{allowed:true,role:'owner'});
+   assert.deepEqual(await store.resolve(owner,b,'workflow.approve'),{allowed:false});
+   assert.deepEqual(await store.resolve(owner,b,'workspace.read'),{allowed:true,role:'viewer'});
+   assert.deepEqual(await store.resolve(admin,a,'integration.manage'),{allowed:true,role:'admin'});
+   assert.deepEqual(await store.resolve(admin,a,'membership.manage'),{allowed:false});
+   assert.deepEqual(await store.resolve(operator,a,'workflow.request'),{allowed:true,role:'operator'});
+   assert.deepEqual(await store.resolve(operator,a,'workflow.approve'),{allowed:false});
+   assert.deepEqual(await store.resolve(viewer,a,'run.read'),{allowed:true,role:'viewer'});
+   assert.deepEqual(await store.resolve(viewer,a,'workflow.request'),{allowed:false});
+   for(const [principal,workspace] of [[revoked,a],[stranger,a],[admin,b],[owner,suspended],[owner,randomUUID()]])assert.deepEqual(await store.resolve(principal,workspace,'workspace.read'),{allowed:false});
+   await assert.rejects(createTenantAccessStore(p).resolve(owner,a,'workspace.read'),/privilege check failed/);
+   const concurrent=await Promise.all(Array.from({length:20},(_,i)=>store.resolve(owner,i%2?a:b,'workflow.approve')));
+   concurrent.forEach((result,i)=>assert.equal(result.allowed,i%2===1));
+   const c=await ordinary.connect();
+   try{
+    await assertTenantRuntime(c);
+    assert.equal((await c.query('SELECT count(*)::int AS n FROM agent_tenant.memberships')).rows[0].n,0);
+    await c.query('BEGIN');
+    await c.query("SELECT set_config('slack_agent.tenant_workspace',$1,true),set_config('slack_agent.tenant_principal',$2,true)",[b,admin]);
+    assert.equal((await c.query('SELECT count(*)::int AS n FROM agent_tenant.workspaces')).rows[0].n,0);
+    assert.equal((await c.query('SELECT count(*)::int AS n FROM agent_tenant.memberships')).rows[0].n,0);
+    await c.query("SELECT set_config('slack_agent.tenant_workspace',$1,true)",[a]);
+    assert.deepEqual((await c.query('SELECT role FROM agent_tenant.memberships')).rows,[{role:'admin'}]);
+    assert.equal((await c.query('SELECT count(*)::int AS n FROM agent_tenant.workspaces')).rows[0].n,1);
+    await assert.rejects(c.query("UPDATE agent_tenant.memberships SET role='owner'"),e=>e.code==='42501');
+    await c.query('ROLLBACK');
+    assert.equal((await c.query('SELECT count(*)::int AS n FROM agent_tenant.memberships')).rows[0].n,0);
+    await assert.rejects(c.query('SELECT count(*) FROM public.member_analyses'),e=>e.code==='42501');
+   }finally{await c.query('ROLLBACK').catch(()=>{});c.release();}
+   // Drift: unexpected write grants and legacy data grants are rejected.
+   await p.query('GRANT UPDATE ON agent_tenant.memberships TO '+role);
+   await assert.rejects(store.resolve(owner,a,'workspace.read'),/privilege check failed/);
+   await p.query('REVOKE UPDATE ON agent_tenant.memberships FROM '+role);
+   await p.query('GRANT SELECT ON public.member_analyses TO '+role);
+   await assert.rejects(store.resolve(owner,a,'workspace.read'),/privilege check failed/);
+   await p.query('REVOKE SELECT ON public.member_analyses FROM '+role);
+   // Restrictive policies still fence rows if a permissive SELECT policy is added.
+   await p.query('CREATE POLICY tenant_test_permissive ON agent_tenant.memberships FOR SELECT USING (true)');
+   assert.deepEqual(await store.resolve(admin,b,'workspace.read'),{allowed:false});
+   const drift=await ordinary.connect();
+   try{
+    await drift.query('BEGIN');
+    await drift.query("SELECT set_config('slack_agent.tenant_workspace',$1,true),set_config('slack_agent.tenant_principal',$2,true)",[b,admin]);
+    assert.equal((await drift.query('SELECT count(*)::int AS n FROM agent_tenant.memberships')).rows[0].n,0);
+    await drift.query('ROLLBACK');
+   }finally{await drift.query('ROLLBACK').catch(()=>{});drift.release();}
+   await p.query('DROP POLICY tenant_test_permissive ON agent_tenant.memberships');
+   await p.query("UPDATE agent_tenant.memberships SET state='revoked' WHERE workspace_id=$1 AND principal_id=$2",[a,owner]);
+   assert.deepEqual(await store.resolve(owner,a,'workspace.read'),{allowed:false});
+   assert.deepEqual(await store.resolve(owner,b,'workspace.read'),{allowed:true,role:'viewer'});
+  }finally{
+   await ordinary.end();
+   await p.query('REVOKE ALL ON agent_tenant.workspaces,agent_tenant.memberships FROM '+role).catch(()=>{});
+   await p.query('REVOKE ALL ON public.member_analyses FROM '+role).catch(()=>{});
+   await p.query('REVOKE USAGE ON SCHEMA agent_tenant FROM '+role).catch(()=>{});
+   await p.query('DROP ROLE IF EXISTS '+role).catch(()=>{});
+  }
+ }
  // Dedicated display-preference namespace and ordinary-role RLS proof.
  {
   const {createWorkspacePreferenceStore,verifiedWorkspaceNamespace}=await import('../src/services/workspace-preferences.js');

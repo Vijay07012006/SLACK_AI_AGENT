@@ -7,6 +7,7 @@ import { initDurableQueue } from './src/services/durable-queue.js';
 import { initOperationsActions } from './src/services/operations-actions.js';
 import { initDashboardPasskeys } from './src/services/dashboard-passkeys.js';
 import { initWorkspacePreferences } from './src/services/workspace-preferences.js';
+import { initTenantAccess } from './src/services/tenant-access.js';
 import { initDashboardSessions } from './src/services/dashboard-sessions.js';
 
 dotenv.config();
@@ -86,6 +87,7 @@ export async function initDatabase() {
     await initDashboardPasskeys(client);
     await initOperationsActions(client);
     await initWorkspacePreferences(client);
+    await initTenantAccess(client);
     await client.query('COMMIT');
     logger.info('Database schema initialized and migrated');
   } catch (error) {
