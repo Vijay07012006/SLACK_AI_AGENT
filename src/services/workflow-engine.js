@@ -1,3 +1,4 @@
+import {observeOwnerMutation} from './observability.js';
 import {randomUUID} from 'node:crypto';
 import {activeWorkspaceNamespace} from './workspace-preferences.js';
 import {githubReleaseScope,releaseEventConfig,readGithubReleaseEvidence} from './github-release-events.js';
@@ -244,7 +245,7 @@ export function registerWorkflowRoutes(app,agent,auth,jsonParser,env=process.env
   try{const r=await store.propose(req.workflowScope,req.body);return res.status(r.status==='created'?201:r.status==='existing'?200:r.status==='invalid'?400:409).json(r);}catch{return fail(res,503);}
  });
  for(const action of ['approve','confirm','cancel','execute']){
-  app.post('/workflows/'+action,mutation,auth,gate,async(req,res)=>{
+  app.post('/workflows/'+action,mutation,auth,gate,...(action==='execute'?[observeOwnerMutation(agent,'workflow_execution')]:[]),async(req,res)=>{
    const body=req.body;
    if(!exactKeys(body,['id','version'])||!idValid(body.id)||!versionValid(body.version))return fail(res,400);
    if(scope()!==req.workflowScope)return fail(res,503);
