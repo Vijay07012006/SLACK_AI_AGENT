@@ -3,9 +3,8 @@ import path from 'path';
 import fs from 'fs';
 
 const logDir = 'logs';
-if (!fs.existsSync(logDir)) {
-  fs.mkdirSync(logDir);
-}
+// Concurrent Node test workers and service starts may initialize this directory.
+fs.mkdirSync(logDir, { recursive: true });
 
 const logger = winston.createLogger({
   level: 'info',

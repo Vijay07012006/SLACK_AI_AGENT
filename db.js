@@ -1,3 +1,4 @@
+import {initIncidentManagement} from './src/services/incident-management.js';
 import {initEvaluationHistory} from './src/services/evaluation-history.js';
 import pg from 'pg';
 const { Pool } = pg;
@@ -96,6 +97,7 @@ export async function initDatabase() {
     await initWorkflowRuns(client);
     await initWorkflowTemplates(client);
     await initEvaluationHistory(client);
+    await initIncidentManagement(client);
     await client.query('COMMIT');
     logger.info('Database schema initialized and migrated');
   } catch (error) {
