@@ -338,6 +338,60 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
    await c.query('COMMIT');
   }finally{await c.query('ROLLBACK').catch(()=>{});await c.query('RESET ROLE').catch(()=>{});await c.query('REVOKE ALL ON public.workspace_evaluations FROM '+role).catch(()=>{});await c.query('REVOKE USAGE ON SCHEMA public FROM '+role).catch(()=>{});await c.query('DROP ROLE IF EXISTS '+role).catch(()=>{});c.release();}
  }
+ // Durable incident grouping and append-only lifecycle, with actual scoped evidence.
+ {
+  const {createIncidentStore}=await import('../src/services/incident-management.js');
+  const {createWorkflowStore}=await import('../src/services/workflow-engine.js');
+  const {createEvaluationStore}=await import('../src/services/evaluation-history.js');
+  const a='c'.repeat(64),b='d'.repeat(64),store=createIncidentStore(p),runs=createWorkflowStore(p),evals=createEvaluationStore(p);
+  const failRun=async scope=>{
+   const id=randomUUID();await runs.propose(scope,{id,steps:['database'],dueAt:null});await runs.transition(scope,id,0,'approve');await runs.transition(scope,id,1,'confirm');
+   const first=await runs.claim(scope,id,2);assert.ok(await runs.settle(scope,first,null));
+   const second=await runs.claim(scope,id,4);assert.ok(await runs.settle(scope,second,null));return id;
+  };
+  await failRun(a);await failRun(b);
+  await evals.record(a);await p.query("UPDATE public.workspace_evaluations SET passes[1]=0 WHERE namespace=$1",[a]);
+  const concurrent=await Promise.all(Array.from({length:4},()=>store.refresh(a)));
+  assert.equal(concurrent.reduce((s,x)=>s+x.changed,0),2);
+  const initial=await store.list(a);assert.deepEqual(initial.map(x=>x.group),['evaluation_failure','workflow_failed']);assert.ok(initial.every(x=>x.state==='open'&&x.version===0&&x.timeline.length===1));
+  assert.deepEqual(await store.list(b),[]);
+  const request={action:'acknowledge',group:'workflow_failed',version:0};
+  const races=await Promise.all([store.transition(a,request),store.transition(a,request)]);assert.equal(races.filter(x=>x.status==='changed').length,1);
+  assert.equal((await store.transition(b,request)).status,'conflict');
+  assert.equal((await store.transition(a,{action:'resolve',group:'workflow_failed',version:1})).status,'changed');
+  assert.equal((await store.refresh(a)).changed,0);assert.equal((await store.list(a)).find(x=>x.group==='workflow_failed').state,'resolved');
+  await new Promise(r=>setTimeout(r,5));await failRun(a);
+  assert.equal((await store.refresh(a)).changed,1);
+  const reopened=(await store.list(a)).find(x=>x.group==='workflow_failed');assert.equal(reopened.state,'open');assert.equal(reopened.evidenceCount,2);assert.deepEqual(reopened.timeline.map(x=>x.event),['created','acknowledged','resolved','reopened']);
+  assert.equal((await store.refresh(b)).changed,1);assert.equal((await store.list(b)).length,1);
+  const cScope='e'.repeat(64),{createGithubReleaseStore}=await import('../src/services/github-release-events.js');
+  const release=createGithubReleaseStore(p);
+  // Earlier tests fill the disposable receiver ledger; age one synthetic slot out.
+  await p.query("UPDATE public.github_release_events SET updated_at=clock_timestamp()-INTERVAL '8 days' WHERE slot=500");
+  assert.equal(await release.record(cScope,{deliveryId:randomUUID(),runId:987654321,attempt:1,sha:'1'.repeat(40),conclusion:'failure',updatedAt:new Date().toISOString().slice(0,19)+'Z'}),'stored');
+  const recoverId=randomUUID();await runs.propose(cScope,{id:recoverId,steps:['database'],dueAt:null});await runs.transition(cScope,recoverId,0,'approve');await runs.transition(cScope,recoverId,1,'confirm');await runs.claim(cScope,recoverId,2);
+  await p.query("UPDATE public.workspace_workflow_runs SET lease_until=clock_timestamp()-INTERVAL '1 second' WHERE run_id=$1",[recoverId]);
+  assert.equal((await store.refresh(cScope)).changed,2);assert.deepEqual((await store.list(cScope)).map(x=>x.group),['ci_failure','workflow_recovery']);
+  assert.equal((await store.transition(cScope,{action:'resolve',group:'ci_failure',version:0})).status,'conflict');
+  assert.equal((await store.transition(cScope,{action:'acknowledge',group:'ci_failure',version:0})).status,'changed');
+  assert.equal((await store.transition(cScope,{action:'resolve',group:'ci_failure',version:1})).status,'changed');
+  assert.equal((await store.transition(cScope,{action:'reopen',group:'ci_failure',version:2})).status,'changed');
+  assert.deepEqual((await store.list(cScope))[0].timeline.map(x=>x.event),['created','acknowledged','resolved','manual_reopened']);
+
+  assert.doesNotMatch(JSON.stringify(await store.list(a)),/namespace|run_id|member_email|claim_token/);
+  const role='incident_lab_'+randomUUID().replaceAll('-',''),c=await p.connect();
+  try{
+   await c.query('CREATE ROLE '+role+' NOLOGIN NOSUPERUSER NOBYPASSRLS');
+   await c.query('GRANT USAGE ON SCHEMA public TO '+role);
+   await c.query('GRANT SELECT ON public.workspace_incidents,public.workspace_incident_timeline TO '+role);
+   await c.query('SET ROLE '+role);assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_incidents')).rows[0].n,0);
+   await c.query('BEGIN');await c.query("SELECT set_config('slack_agent.incident_namespace',$1,true)",[a]);
+   assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_incidents')).rows[0].n,2);
+   assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_incident_timeline WHERE namespace=$1',[b])).rows[0].n,0);
+   assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_incident_timeline')).rows[0].n,5);
+   await c.query('COMMIT');
+  }finally{await c.query('ROLLBACK').catch(()=>{});await c.query('RESET ROLE').catch(()=>{});await c.query('REVOKE ALL ON public.workspace_incidents,public.workspace_incident_timeline FROM '+role).catch(()=>{});await c.query('REVOKE USAGE ON SCHEMA public FROM '+role).catch(()=>{});await c.query('DROP ROLE IF EXISTS '+role).catch(()=>{});c.release();}
+ }
  // Dedicated display-preference namespace and ordinary-role RLS proof.
  {
   const {createWorkspacePreferenceStore,verifiedWorkspaceNamespace}=await import('../src/services/workspace-preferences.js');

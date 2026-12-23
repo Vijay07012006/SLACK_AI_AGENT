@@ -1,3 +1,4 @@
+import {registerIncidentRoutes} from './src/services/incident-management.js';
 import {registerEvaluationRoutes} from './src/services/evaluation-history.js';
 import {slackProjectSearch,slackSearchResponse,registerKnowledgeSearch} from './src/services/grounded-search.js';
 import {registerWorkflowTemplateRoutes} from './src/services/workflow-templates.js';
@@ -279,6 +280,7 @@ export class SlackAIAgent {
     registerGithubReleaseWebhook(this.app,this,express.raw({type:'application/json',limit:'256kb',inflate:false}));
     const workflowsAvailable=registerWorkflowRoutes(this.app,this,auth(),express.json({limit:'1kb',strict:true}));
     registerWorkflowTemplateRoutes(this.app,this,auth(),express.json({limit:'1kb',strict:true}));
+    registerIncidentRoutes(this.app,this,auth(),express.json({limit:'512b',strict:true}));
     registerEvaluationRoutes(this.app,this,auth(),express.json({limit:'512b',strict:true}));
     const knowledgeSearchAvailable=registerKnowledgeSearch(this.app,this,auth(),express.json({limit:'1kb',strict:true}));
     this.app.get("/demo",(_req,res)=>process.env.DEMO_ENABLED==="true"?dashboardHeaders(res).send(renderDashboard(demoDashboardView())):res.sendStatus(404));
