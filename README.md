@@ -42,6 +42,8 @@ flowchart LR
 
 | Capability | Evidence |
 | --- | --- |
+| Reviewed project guide ([PR #16](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/16)) | Merged at commit `b6d74960bc5fdf242ff223bd96e115c69ccc5c30`; 269 local offline tests and [four successful exact-head CI jobs](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51321823249); reviewed public documentation answers with immutable citations and deterministic abstention. Live command verification remains separate. |
+| Owner operations console candidate | 272 combined local offline regression tests, both isolated PostgreSQL suites, and deterministic fictional demo build passed. Bounded status-only summary and interactive diagnostic timeline. Actual private synthetic Chromium desktop/mobile keyboard, refresh, confirmation cancellation and role downgrade verified locally; not evidence of a current live owner session. |
 | Previous merged baseline ([PR #12](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/12)) | 188 offline regression tests and [four successful CI jobs](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51298094316) at commit `04bc4bcbf16f78c44382a3f39b5b5e4b6e02099c`; this does not prove a new live authenticated owner session or current provider availability. |
 | Merged Security & Reliability Center ([PR #13](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/13)) | Owner-only read-only status presentation; 193 local regression tests and [four green CI jobs](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51316219569). This does not prove current authenticated live behavior. |
 | Security-first candidate ([PR #10](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/10)) | 171 historical local regression tests, deterministic demo build, checksum-verified tracked secret scan and npm audit reporting zero vulnerabilities at that release. |
@@ -108,3 +110,11 @@ Use `/analyze ask ...` to retrieve bounded, tagged operational notes from the ve
 ### Private operational incident triage (bounded rollout)
 
 `/analyze triage` privately ranks status-only manual incident review from recent durable integration checks. No provider call, model, record mutation or retry. [Authorization, evidence boundaries and verification](docs/incident-triage.md).
+
+### Reviewed project guide
+
+`/analyze guide <question>` returns one of 17 reviewed public project documentation summaries with an immutable citation, only in the authorized private operations channel. Unrelated, mixed, sensitive or unsupported requests abstain. No model, live provider request, member/CRM access or action. [Topics, matching and authorization](docs/project-guide.md).
+
+### Owner operations console
+
+The authenticated owner dashboard shows the retained aggregate count, bounded diagnostic claim totals, pending/review status and latest recorded finish. Use the labeled count filters or dropdown and keyboard-selectable claim timeline to inspect known outcomes; selection safely resets on protected live refresh while the filter persists. The separate viewer remains aggregate-only and the public demo remains fictional. [Console interaction, evidence limits and verification](docs/operations-console-ui.md).

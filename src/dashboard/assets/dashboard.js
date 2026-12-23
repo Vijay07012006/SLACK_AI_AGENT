@@ -31,7 +31,7 @@
  // forms and scripts even if server output unexpectedly contains them.
  const tags=new Set(['SECTION','ARTICLE','DIV','P','SPAN','STRONG','SMALL','H2','H3','BUTTON','METER','UL','LI','TABLE','CAPTION','THEAD','TBODY','TR','TH','TD','TIME']);
  const attributes=new Set(['id','class','role','tabindex','hidden','min','max','value','disabled','type','scope','colspan','datetime']);
- const safeIds=new Set(['updated-at','ops-evidence','provider-evidence','audit-history-data','history-no-match','empty-row','security-center']);
+ const safeIds=new Set(['updated-at','ops-evidence','provider-evidence','audit-history-data','history-no-match','empty-row','security-center','history-selection']);
  function safeRefreshFragment(node){
   if(!node||node.nodeType!==1)return false;
   return [node,...node.querySelectorAll('*')].every(element=>{
@@ -47,6 +47,7 @@
  }
  const historyFilter=document.getElementById('history-filter');
  const historyCount=document.getElementById('history-count');
+ let chosenClaim=null;
  function applyHistoryFilter(){
   const history=document.getElementById('audit-history-data');if(!historyFilter||!historyCount||!history)return;
   const rows=Array.from(history.querySelectorAll('.audit-history-row'));
@@ -55,8 +56,27 @@
   let visible=0;for(const row of rows){const match=selected==='all'||row.dataset.historyState===selected;row.hidden=!match;if(match)visible++;}
   const noMatch=history.querySelector('#history-no-match');if(noMatch)noMatch.hidden=visible>0;
   historyCount.textContent=visible+' of '+rows.length+' shown';
+  if(history.dataset.timeline!=='true')return;
+  const stats=Array.from(history.querySelectorAll('.history-stat')),claims=Array.from(history.querySelectorAll('.timeline-claim'));
+  const current=rows.find(row=>!row.hidden&&row.dataset.historyIndex===chosenClaim);
+  if(!current)chosenClaim=null;
+  for(const button of stats){button.disabled=historyFilter.disabled;button.setAttribute('aria-pressed',String(button.dataset.historyFilter===selected));}
+  for(const button of claims){const match=selected==='all'||button.dataset.historyState===selected;button.hidden=!match;button.disabled=!match;button.setAttribute('aria-pressed',String(match&&button.dataset.historyIndex===chosenClaim));}
+  for(const row of rows)row.dataset.selected=String(!row.hidden&&row.dataset.historyIndex===chosenClaim);
+  const detail=history.querySelector('#history-selection');
+  if(detail){
+   const cells=current?Array.from(current.cells??[]).map(cell=>cell.textContent.trim()):[];
+   const providerNames=['PostgreSQL','Groq','Sheets metadata','Slack privacy','Slack message','Email'];
+   detail.textContent=cells.length===9?'Selected claim · '+cells.slice(0,3).join(' · ')+' · '+providerNames.map((name,i)=>name+': '+cells[i+3]).join('; '):'Select a visible claim to inspect its recorded timestamp and outcomes below. No action is taken.';
+  }
+
  }
- if(historyFilter){historyFilter.addEventListener('change',applyHistoryFilter);applyHistoryFilter();}
+ function bindHistoryControls(){
+  const history=document.getElementById('audit-history-data');if(!historyFilter||!history||history.dataset.timeline!=='true')return;
+  for(const button of history.querySelectorAll('.history-stat'))button.addEventListener('click',()=>{const state=button.dataset.historyFilter;if(['all','pending','completed','review'].includes(state)){historyFilter.value=state;applyHistoryFilter();}});
+  for(const button of history.querySelectorAll('.timeline-claim'))button.addEventListener('click',()=>{const index=button.dataset.historyIndex;if(!button.hidden&&!button.disabled&&/^\d{1,2}$/.test(index)&&Number(index)<20){chosenClaim=chosenClaim===index?null:index;applyHistoryFilter();}});
+ }
+ if(historyFilter){historyFilter.addEventListener('change',applyHistoryFilter);bindHistoryControls();applyHistoryFilter();}
  async function refresh(){
   if(refreshing||document.hidden||sessionEnding)return;refreshing=true;refreshButton.disabled=true;const epoch=visibilityEpoch;
   try{
@@ -77,10 +97,15 @@
    for(const sel of selectors)if(!safeRefreshFragment(next.querySelector(sel))||!document.querySelector(sel))throw Error('Unexpected data');
    const newRows=next.getElementById('member-rows');if(hasMemberUI&&(!newRows||!newRows.querySelector('#empty-row')||Array.from(newRows.querySelectorAll('.member-row')).some(row=>!safeRefreshFragment(row))))throw Error('Unexpected data');
    const newBuckets=Array.from(next.querySelectorAll('.bucket[data-filter]'));if(newBuckets.length!==buttons.length||newBuckets.some(node=>!safeRefreshFragment(node)))throw Error('Unexpected data');
+   // A row ordinal can change after a live refresh. Clear selection rather
+   // than silently selecting another claim; preserve filter and focus safely.
+   const oldHistory=document.getElementById('audit-history-data');
+   const focusWasInHistory=oldHistory?.contains?.(document.activeElement)===true;
+   chosenClaim=null;
    for(const sel of selectors)document.querySelector(sel).replaceWith(document.importNode(next.querySelector(sel),true));
    for(const button of buttons){const match=newBuckets.find(x=>x.dataset.filter===button.dataset.filter);if(match)button.replaceChildren(...Array.from(match.childNodes).map(x=>document.importNode(x,true)));}
    if(hasMemberUI){for(const old of b.querySelectorAll('.member-row'))old.remove();for(const row of newRows.querySelectorAll('.member-row'))b.insertBefore(document.importNode(row,true),empty);
-   rows=getRows();apply();}applyHistoryFilter();refreshStatus.textContent='Live data refreshed successfully.';if(root.dataset.session==='true')root.hidden=false;
+   rows=getRows();apply();}bindHistoryControls();applyHistoryFilter();if(focusWasInHistory&&!historyFilter?.disabled)historyFilter.focus();refreshStatus.textContent='Live data refreshed successfully.';if(root.dataset.session==='true')root.hidden=false;
   }catch{
    if(epoch!==visibilityEpoch||sessionEnding)return;
    // A cookie session must not retain the protected view if the refreshing
