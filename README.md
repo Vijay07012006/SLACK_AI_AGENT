@@ -13,7 +13,8 @@ Open the public demo, filter and sort the fictional member records, then run the
 - Slack Bolt Socket Mode, gated events and private `/analyze` commands for allowlisted operators.
 - LangChain + Groq GPT-OSS 120B, bounded inference, strict structured-output validation and no member name/email sent to the model.
 - PostgreSQL persistence, advisory locks, duplicate prevention, transaction-based migration and durable action claims.
-- Authenticated responsive dashboard with live 30-second refresh, interactive filters, sorting, risk/CRM state and production QA evidence.
+- Authenticated responsive dashboard with live 30-second refresh, interactive filters, sorting, risk/CRM state, production QA evidence, and a separate latest provider-check panel.
+- Accessible integration-check confirmation, state-specific result cards, structured Slack Block Kit reports, and responsive HTML/plain-text email notifications.
 - Operator-reviewed Google Sheets CRM, RAW values, explicit delivery tracking and uncertain-result reconciliation rather than blind retry.
 - Optional consent-gated DM, internal alerts, digests and reminders; automation defaults to off.
 - A separate synthetic production QA tab and durable QA audit claims that do not modify real member or CRM records.
@@ -43,16 +44,16 @@ flowchart LR
 
 | Capability | Evidence |
 | --- | --- |
-| Automated regression tests | 34 local tests and GitHub Actions passed, including security, QA and interactive dashboard |
+| Automated regression tests | 47 local regression tests passed; CI gates and isolated PostgreSQL integration are tracked in GitHub Actions |
 | PostgreSQL integration | Real disposable PostgreSQL migrations, concurrency and durable claims |
 | Production database | Verified backup snapshot, additive six-column migration, original rows preserved |
 | Live Groq, PostgreSQL, Slack | Real model inference, secure database read, verified owner DM in Slack history |
 | Google Sheets | Real metadata read plus dedicated synthetic tab write/readback passed |
 | Operations channel | Verified private workspace channel and actual QA message delivery |
 | Manual production mode | Running after validated private channel and database migration; automation off |
-| Email | Live owner-only integration-check email received on 23 December 2026, 05:19 UTC; SPF, DKIM and DMARC passed |
+| Email | Live owner-only integration-check email received on 23 December 2026, 05:19 UTC and post-release 05:30 UTC; SPF, DKIM and DMARC passed |
 
-A 23 December 2026, 05:19 UTC controlled production check verified PostgreSQL, Groq, Google Sheets read, Slack owner DM and transactional email delivery. No real member or CRM record was created or modified. The live QA evidence is privately visible in the operations dashboard. A passing simulated test does not prove provider delivery. Never publish private production data or claim an unverified result.
+A 23 December 2026, 05:30 UTC controlled post-PR #6 production check verified PostgreSQL, Groq, Google Sheets read, Slack owner DM and transactional email delivery. No real member or CRM record was created or modified. The live QA evidence is privately visible in the operations dashboard. A passing simulated test does not prove provider delivery. Never publish private production data or claim an unverified result.
 
 ## Run locally
 
@@ -78,6 +79,8 @@ Start from [.env.example](.env.example). Put actual keys in the hosting secret c
 See [operations runbook](docs/operations-runbook.md) for configuration, safe rollout, credential handling, backup and rollback. Do not enable autonomous member actions or bulk outreach without appropriate consent and per-feature verification.
 
 ## Roadmap
+
+Read the [zero-cost engineering roadmap](docs/roadmap.md) for staged architecture, measurable release gates, safety constraints and provider limits.
 
 - Consent, retention and deletion governance plus operator reconciliation UI.
 - Controlled live verification of optional, source-quoted private operational note retrieval.

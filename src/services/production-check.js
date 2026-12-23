@@ -1,5 +1,6 @@
 // Fixed, operator-triggered production contract checks. No member records or CRM writes.
 import {randomUUID} from 'node:crypto';
+import {buildProductionSlackAlert,buildProductionEmailAlert} from './production-alert-templates.js';
 import {validMemberId,parseIds} from './safety.service.js';
 
 // Reserved prefix: dashboard QA evidence must exclude these operator-check rows.
@@ -38,6 +39,7 @@ async function claimCheck(pool){
 export async function checkProduction(agent, env=process.env) {
   const claim=await claimCheck(agent.pool);
   if(claim.status!=='claimed')return skipped(claim.status==='cooldown'?'passed':'failed');
+  const at=new Date();
   const checks={database:'failed',slack:'failed',groq:'failed',sheets:'not_configured',email:'not_configured',privateChannel:'not_verified'};
   try { await agent.pool.query({text:'SELECT 1',query_timeout:3000}); checks.database='passed'; } catch {}
   try { await agent.dependencies.analyzeWithAI(agent.groq,{title:'Synthetic QA engineer'},[]);checks.groq='passed'; } catch {}
@@ -58,14 +60,14 @@ export async function checkProduction(agent, env=process.env) {
       destination=env.PRODUCTION_CHECK_USER_ID;
     } else if(checks.privateChannel==='verified')destination=env.SLACK_PRIVATE_CHANNEL_ID;
     if(destination){
-      const result=await agent.webClient.chat.postMessage({channel:destination,text:`[PRODUCTION CHECK] Slack AI Agent | Database: ${checks.database}; AI: ${checks.groq}; Sheets read: ${checks.sheets}. No member or CRM record was created.`,unfurl_links:false,unfurl_media:false});
+      const result=await agent.webClient.chat.postMessage({channel:destination,...buildProductionSlackAlert(checks,at),unfurl_links:false,unfurl_media:false});
       checks.slack=result?.ok===true?'passed':'uncertain';
     }
   } catch(error) {checks.slack='uncertain';const code=String(error?.data?.error??error?.code??'unknown');if(safeSlackErrors.has(code))checks.slackError=code;}
   if(env.RESEND_API_KEY&&env.ALERT_EMAIL_FROM&&env.ALERT_EMAIL_TO){
     checks.email='uncertain';
     try{
-      const result=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${env.RESEND_API_KEY}`,'Content-Type':'application/json','Idempotency-Key':claim.runId},body:JSON.stringify({from:env.ALERT_EMAIL_FROM,to:[env.ALERT_EMAIL_TO],subject:'Slack AI Agent | Production integration check',text:`Production contract check: database ${checks.database}; Slack ${checks.slack}; Groq ${checks.groq}; Sheets read ${checks.sheets}. No member or CRM records were created.`}),signal:AbortSignal.timeout(10000),redirect:'error'});
+      const result=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${env.RESEND_API_KEY}`,'Content-Type':'application/json','Idempotency-Key':claim.runId},body:JSON.stringify({from:env.ALERT_EMAIL_FROM,to:[env.ALERT_EMAIL_TO],...buildProductionEmailAlert(checks,at)}),signal:AbortSignal.timeout(10000),redirect:'error'});
       const data=await result.json();checks.email=result.ok&&typeof data.id==='string'?'accepted':'failed';
     }catch{}
   }

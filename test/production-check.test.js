@@ -42,7 +42,7 @@ const buildAgent=(state=ledger())=>{
  };
  a.dependencies={analyzeWithAI:async(_model,member)=>{assert.equal(member.title,'Synthetic QA engineer');calls.push('ai');},saveMemberAnalysis:async()=>assert.fail('Unexpected write')};
  a.sheetsAuth={};a.verifySheet=async()=>calls.push('sheets');
- a.webClient={conversations:{info:async()=>({ok:true,channel:{is_private:true,is_member:true}})},chat:{postMessage:async p=>{assert.match(p.text,/PRODUCTION CHECK/);assert.match(p.text,/No member or CRM record was created/);calls.push('slack');return {ok:true};}}};
+ a.webClient={conversations:{info:async()=>({ok:true,channel:{is_private:true,is_member:true}})},chat:{postMessage:async p=>{assert.match(p.text,/PRODUCTION CHECK/);assert.match(p.text,/No member or CRM record was created/);assert.equal(p.blocks[0].type,'header');assert.equal(p.unfurl_links,false);assert.equal(p.unfurl_media,false);calls.push('slack');return {ok:true};}}};
  return {a,calls,state};
 };
 test('provider check uses fixed synthetic input, DB read, Sheet metadata, one private Slack message',async()=>{
@@ -81,6 +81,12 @@ test('durable claim blocks overlapping workers, process restart, and ambiguous r
   assert.equal(url,'https://api.resend.com/emails');
   assert.match(config.headers['Idempotency-Key'],/^integration-check-[0-9a-f-]{36}$/);
   assert.equal(config.headers['Idempotency-Key'],state.runId);
+  const body=JSON.parse(config.body);
+  assert.deepEqual(body.to,['owner@example.invalid']);
+  assert.match(body.text,/Slack message submission: API accepted/);
+  assert.match(body.html,/Production integration check/);
+  assert.match(body.html,/Email delivery must be confirmed separately/);
+  assert.doesNotMatch(body.html,/owner@example.invalid|fake_key|private-provider-id/);
   emails++;
   return {ok:true,json:async()=>({id:'private-provider-id'})};
  };

@@ -23,10 +23,10 @@
    if(!response.ok)throw Error('Refresh failed');
    const next=new DOMParser().parseFromString(await response.text(),'text/html');
    if(next.getElementById('main')?.dataset.live!=='true')throw Error('Unexpected data');
-   for(const sel of ['.metrics','.trend','#updated-at','#ops-evidence'])if(!next.querySelector(sel)||!document.querySelector(sel))throw Error('Unexpected data');
+   for(const sel of ['.metrics','.trend','#updated-at','#ops-evidence','#provider-evidence'])if(!next.querySelector(sel)||!document.querySelector(sel))throw Error('Unexpected data');
    const newRows=next.getElementById('member-rows');if(!newRows||!newRows.querySelector('#empty-row'))throw Error('Unexpected data');
    const newBuckets=Array.from(next.querySelectorAll('.bucket[data-filter]'));if(newBuckets.length!==buttons.length)throw Error('Unexpected data');
-   for(const sel of ['.metrics','.trend','#updated-at','#ops-evidence'])document.querySelector(sel).replaceWith(document.importNode(next.querySelector(sel),true));
+   for(const sel of ['.metrics','.trend','#updated-at','#ops-evidence','#provider-evidence'])document.querySelector(sel).replaceWith(document.importNode(next.querySelector(sel),true));
    for(const button of buttons){const match=newBuckets.find(x=>x.dataset.filter===button.dataset.filter);if(match)button.replaceChildren(...Array.from(match.childNodes).map(x=>document.importNode(x,true)));}
    for(const old of b.querySelectorAll('.member-row'))old.remove();for(const row of newRows.querySelectorAll('.member-row'))b.insertBefore(document.importNode(row,true),empty);
    rows=getRows();apply();refreshStatus.textContent='Live data refreshed successfully.';
@@ -34,11 +34,46 @@
   finally{refreshing=false;refreshButton.disabled=false;}
  }
  refreshButton.addEventListener('click',refresh);setInterval(refresh,30000);
- checkButton.addEventListener('click',async()=>{
-  if(!window.confirm('Run the live provider check and send one labeled test message to the verified owner or private Slack operations channel?'))return;
-  checkButton.disabled=true;checkResults.textContent='Running live integration checks…';
-  try{const res=await fetch('/ops/self-test',{method:'POST',headers:{'X-Agent-Check':'run'},credentials:'same-origin',signal:AbortSignal.timeout(60000)});if(!res.ok)throw Error('Check unavailable');const result=await res.json();const names={database:'Database',slack:'Slack message',privateChannel:'Private operations channel',groq:'Groq',sheets:'Sheets read',email:'Email delivery request'};checkResults.textContent=Object.entries(names).map(([k,name])=>name+': '+String(result.checks?.[k]??'unknown').replaceAll('_',' ')).join(' · ');}
-  catch{checkResults.textContent='Check not confirmed. Wait at least five minutes before retrying; inspect Slack first.';}
-  finally{checkButton.disabled=false;}
+ const dialog=document.getElementById('check-dialog'),cancel=document.getElementById('check-cancel'),confirm=document.getElementById('check-confirm');
+ const summary=document.getElementById('check-summary'),providerList=document.getElementById('check-providers');
+ const keys=['database','groq','sheets','privateChannel','slack','email'];
+ const labels={passed:'Passed',verified:'Verified',accepted:'Accepted · receipt unverified',failed:'Failed',uncertain:'Delivery uncertain',not_configured:'Not configured',not_attempted:'Not attempted',not_verified:'Not verified',unknown:'Not reported'};
+ const tones={passed:'success',verified:'success',accepted:'caution',uncertain:'caution',not_configured:'neutral',not_attempted:'neutral',not_verified:'caution',unknown:'caution',failed:'danger'};
+ let checking=false;
+ function stateFor(value){return typeof value==='string'&&Object.hasOwn(labels,value)?value:'unknown';}
+ function showResult(state,description,checks){
+  checkResults.dataset.state=state;summary.textContent=description;providerList.hidden=!checks;
+  if(checks)for(const key of keys){const value=stateFor(checks[key]),badge=document.getElementById('check-state-'+key);badge.textContent=labels[value];badge.dataset.tone=tones[value];}
+ }
+ if(!dialog||typeof dialog.showModal!=='function'||typeof dialog.close!=='function'||!cancel||!confirm||!summary||!providerList){return;}
+ checkButton.disabled=false;
+ checkButton.addEventListener('click',()=>{if(checking||dialog.open)return;try{dialog.showModal();cancel.focus();}catch{showResult('caution','The confirmation dialog could not open. No integration request was sent.');}});
+ function dismiss(){if(dialog.open&&!checking)dialog.close();}
+ cancel.addEventListener('click',dismiss);
+ dialog.addEventListener('cancel',event=>{event.preventDefault();dismiss();});
+ dialog.addEventListener('close',()=>{if(!checking)checkButton.focus();});
+ confirm.addEventListener('click',async()=>{
+  if(checking||!dialog.open)return;
+  checking=true;checkButton.disabled=true;confirm.disabled=true;
+  dialog.close();showResult('running','Running live integration checks. Please wait; do not refresh or retry.');summary.focus();
+  try{
+   const res=await fetch('/ops/self-test',{method:'POST',headers:{'X-Agent-Check':'run'},credentials:'same-origin',signal:AbortSignal.timeout(60000)});
+   if(res.status===429){showResult('caution','Cooldown active. A check is recent or in progress; wait at least five minutes before trying again. No additional check was started by this request.');return;}
+   if(res.status===401||res.status===403){showResult('danger','Permission denied. Sign in again to run a new check.');return;}
+   if(res.status===503){showResult('caution','The service is not ready. No new check was started; verify service status before retrying.');return;}
+   if(!res.ok)throw Error('Check unavailable');
+   const result=await res.json(),checks=result?.checks;
+   if(!checks||typeof checks!=='object'||Array.isArray(checks))throw Error('Unexpected response');
+   const allSkipped=['groq','sheets','slack','email'].every(key=>checks[key]==='not_attempted');
+   if(allSkipped){
+    showResult('caution',checks.database==='passed'?'No new provider check was started. A durable claim is active or recent; wait at least five minutes and inspect the previous delivery.':'The check could not acquire a database claim. No provider requests were attempted. Inspect service status before retrying.',checks);return;
+   }
+   const states=keys.map(key=>stateFor(checks[key]));
+   if(states.includes('uncertain')||states.includes('unknown'))showResult('caution','Some results are uncertain or unreported. Inspect Slack and your configured inbox before retrying; do not assume delivery.',checks);
+   else if(states.includes('failed'))showResult('danger','Check complete — one or more integrations failed. Review the provider outcomes before retrying.',checks);
+   else if(states.some(v=>['not_configured','not_verified','not_attempted'].includes(v)))showResult('caution','Check complete — some integrations are unconfigured or unverified. Review the provider outcomes.',checks);
+   else showResult('success','Check complete. Providers returned successful or accepted results; Slack or email acceptance does not prove recipient receipt.',checks);
+  }catch{showResult('caution','Check not confirmed. The request may have started; inspect Slack and your configured inbox, then wait at least five minutes before retrying.');}
+  finally{checking=false;checkButton.disabled=false;confirm.disabled=false;if(document.activeElement===summary)checkButton.focus();}
  });
 })();
