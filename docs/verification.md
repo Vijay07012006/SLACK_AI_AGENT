@@ -53,3 +53,7 @@ erDiagram
 ```
 
 `OPERATIONS_QA_RUNS` is separate from member records; the integration-check- namespace is reserved and recorded separately from synthetic QA dashboard evidence. Legacy records without verified IDs are preserved, not automatically reassigned. The data model diagram omits personal fields from the portfolio view. Production snapshots and provider logs are never published.
+
+## Alert redesign evidence
+
+On 23 December 2026, 05:47:51 UTC (11:17:51 IST), the owner-triggered check after PR #7 (`8d1d847`) wrote one completed durable check, delivered the structured Slack notification and multipart HTML/plain-text email, and confirmed database, Groq and Sheets metadata access. SPF, DKIM and DMARC passed. The owner separately confirmed the new dashboard modal and live provider cards. No member or production CRM record was written.

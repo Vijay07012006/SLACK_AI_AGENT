@@ -13,7 +13,7 @@ Open the public demo, filter and sort the fictional member records, then run the
 - Slack Bolt Socket Mode, gated events and private `/analyze` commands for allowlisted operators.
 - LangChain + Groq GPT-OSS 120B, bounded inference, strict structured-output validation and no member name/email sent to the model.
 - PostgreSQL persistence, advisory locks, duplicate prevention, transaction-based migration and durable action claims.
-- Authenticated responsive dashboard with live 30-second refresh, interactive filters, sorting, risk/CRM state, production QA evidence, and a separate latest provider-check panel.
+- Authenticated responsive dashboard with live 30-second refresh, interactive filters, sorting, risk/CRM state, production QA evidence, and a separate latest provider-check panel and bounded read-only integration history.
 - Accessible integration-check confirmation, state-specific result cards, structured Slack Block Kit reports, and responsive HTML/plain-text email notifications.
 - Operator-reviewed Google Sheets CRM, RAW values, explicit delivery tracking and uncertain-result reconciliation rather than blind retry.
 - Optional consent-gated DM, internal alerts, digests and reminders; automation defaults to off.
@@ -44,7 +44,7 @@ flowchart LR
 
 | Capability | Evidence |
 | --- | --- |
-| Automated regression tests | 47 local regression tests passed; CI gates and isolated PostgreSQL integration are tracked in GitHub Actions |
+| Automated regression tests | 157 local regression tests passed (101 deterministic safety fixtures; not a model-accuracy benchmark); CI gates and isolated PostgreSQL integration are tracked in GitHub Actions |
 | PostgreSQL integration | Real disposable PostgreSQL migrations, concurrency and durable claims |
 | Production database | Verified backup snapshot, additive six-column migration, original rows preserved |
 | Live Groq, PostgreSQL, Slack | Real model inference, secure database read, verified owner DM in Slack history |
@@ -79,6 +79,8 @@ Start from [.env.example](.env.example). Put actual keys in the hosting secret c
 See [operations runbook](docs/operations-runbook.md) for configuration, safe rollout, credential handling, backup and rollback. Do not enable autonomous member actions or bulk outreach without appropriate consent and per-feature verification.
 
 ## Roadmap
+
+See [proposed consent and data governance](docs/data-governance.md) and the [Slack scope diagnostic](docs/slack-scope-check.md). Governance is pending approval and implementation; the diagnostic does not enable history access.
 
 Read the [zero-cost engineering roadmap](docs/roadmap.md) for staged architecture, measurable release gates, safety constraints and provider limits.
 
