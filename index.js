@@ -1,3 +1,5 @@
+import {registerObservationHistory} from './src/services/observation-history.js';
+import {activeWorkspaceNamespace} from './src/services/workspace-preferences.js';
 import {registerIncidentRoutes} from './src/services/incident-management.js';
 import {registerEvaluationRoutes} from './src/services/evaluation-history.js';
 import {slackProjectSearch,slackSearchResponse,registerKnowledgeSearch} from './src/services/grounded-search.js';
@@ -6,7 +8,7 @@ import {registerWorkflowRoutes} from './src/services/workflow-engine.js';
 import {registerGithubReleaseWebhook,githubReleaseScope,readGithubReleaseEvidence,releaseEventConfig} from './src/services/github-release-events.js';
 import {createOptionalTenantRuntime,tenantAccessStatus} from './src/services/slack-tenant-identity.js';
 import { registerWorkspacePreferences,verifiedWorkspaceNamespace } from './src/services/workspace-preferences.js';
-import { observabilityFor,observeOwnerMutation,observeCommandResult } from './src/services/observability.js';
+import { observabilityFor,observeOwnerMutation,observeCommandResult,scopedObservabilityFor } from './src/services/observability.js';
 import { isVerifiedPrivateChannel } from './src/services/private-channel.js';
 import { readIntegrationHistory } from './src/dashboard/integration-history.js';
 import { buildSecurityCenterStatus } from './src/dashboard/security-center.js';
@@ -168,9 +170,11 @@ export class SlackAIAgent {
       if (this.stopping || !isOperator(command.user_id, command.channel_id)) { await say("Not authorized for private operations."); return; }
       // Only fixed command labels and normalized outcome enums are captured.
       // Unauthorized initial gate and fresh channel denials never count.
+      const observedScope=activeWorkspaceNamespace(this);
+      if(observedScope)scopedObservabilityFor(this,observedScope);
       const reply=async(label,started,status,message)=>{
-        try{await say(message);observeCommandResult(this,label,status,started);}
-        catch(error){observeCommandResult(this,label,status,started,{replyFailed:true});throw error;}
+        try{await say(message);observeCommandResult(this,label,status,started,{scope:observedScope});}
+        catch(error){observeCommandResult(this,label,status,started,{replyFailed:true,scope:observedScope});throw error;}
       };
       try {
         const text = (command.text || "").trim();
@@ -280,6 +284,7 @@ export class SlackAIAgent {
     registerGithubReleaseWebhook(this.app,this,express.raw({type:'application/json',limit:'256kb',inflate:false}));
     const workflowsAvailable=registerWorkflowRoutes(this.app,this,auth(),express.json({limit:'1kb',strict:true}));
     registerWorkflowTemplateRoutes(this.app,this,auth(),express.json({limit:'1kb',strict:true}));
+    registerObservationHistory(this.app,this,auth(),express.json({limit:'512b',strict:true}));
     registerIncidentRoutes(this.app,this,auth(),express.json({limit:'512b',strict:true}));
     registerEvaluationRoutes(this.app,this,auth(),express.json({limit:'512b',strict:true}));
     const knowledgeSearchAvailable=registerKnowledgeSearch(this.app,this,auth(),express.json({limit:'1kb',strict:true}));

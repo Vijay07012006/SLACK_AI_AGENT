@@ -1,3 +1,4 @@
+import {activeWorkspaceNamespace} from './workspace-preferences.js';
 // Bounded process-local instrumentation. No request/command payload or identity
 // enters this module; only fixed route/operation classes, outcome and monotonic
 // elapsed milliseconds. No log, exporter, timer, persistent data or provider.
@@ -8,7 +9,7 @@ export const METRIC_LABELS=Object.freeze([
 const keys=new Set(METRIC_LABELS.map(([key])=>key)),outcomes=new Set(['handled','not_completed','error','aborted']);
 const MINUTE=60000,WINDOW=60,MAX_COUNT=10000,MAX_LATENCY=120000;
 const empty=()=>({handled:0,not_completed:0,error:0,aborted:0,count:0,sum:0,max:0,saturated:false,clamped:false});
-const trackers=new WeakMap();
+const trackers=new WeakMap(),scopedTrackers=new WeakMap();
 function add(a,b){
  for(const key of ['handled','not_completed','error','aborted','count','sum'])a[key]+=b[key];
  a.max=Math.max(a.max,b.max);a.saturated||=b.saturated;a.clamped||=b.clamped;
@@ -51,17 +52,32 @@ export function createObservability({clock=()=>performance.now()}={}){
 export function observabilityFor(agent){
  let tracker=trackers.get(agent);if(!tracker){tracker=createObservability();trackers.set(agent,tracker);}return tracker;
 }
+// A separate tracker is bound to the currently verified deployment namespace.
+// Never copy old process-wide measurements into another scope. Only record
+// operations whose start and completion share the same verified namespace.
+export function scopedObservabilityFor(agent,scope,env=process.env){
+ if(!scope||activeWorkspaceNamespace(agent,env)!==scope)return null;
+ let scoped=scopedTrackers.get(agent);
+ if(scoped?.scope!==scope){scoped={scope,tracker:createObservability()};scopedTrackers.set(agent,scoped);}
+ return scoped.tracker;
+}
+export function recordScopedObservation(agent,scope,label,outcome,elapsed,env=process.env){
+ const tracker=scopedObservabilityFor(agent,scope,env);
+ return tracker?tracker.record(label,outcome,elapsed):false;
+}
 // No session/authorization failures are recorded. Only invoked AFTER existing
 // owner auth and exact mutation gate; HTTP status class describes response, not
 // whether a provider worked or a workflow executed.
 export function observeOwnerMutation(agent,label){
  return (req,res,next)=>{
   if(req.dashboardRole!=='owner'||req.dashboardSession!==true||!keys.has(label))return next();
-  const tracker=observabilityFor(agent),started=performance.now();let settled=false;
+  const tracker=observabilityFor(agent),started=performance.now(),scope=activeWorkspaceNamespace(agent);let settled=false;
+  if(scope)scopedObservabilityFor(agent,scope);
   const complete=aborted=>{
    if(settled)return;settled=true;
    const outcome=aborted?'aborted':res.statusCode>=500?'error':res.statusCode>=400?'not_completed':'handled';
-   tracker.record(label,outcome,performance.now()-started);
+   const elapsed=performance.now()-started;tracker.record(label,outcome,elapsed);
+   if(scope)recordScopedObservation(agent,scope,label,outcome,elapsed);
   };
   res.once('finish',()=>complete(false));res.once('close',()=>complete(!res.writableFinished));next();
  };
@@ -71,8 +87,10 @@ const notCompleted=new Set(['unsupported','invalid','cooldown','missing','stale'
 const failed=new Set(['unavailable']);
 // Never record denied channel/operator results. Unknown states abstain. The
 // caller supplies only a status enum, never the result object or response text.
-export function observeCommandResult(agent,label,status,started,{replyFailed=false}={}){
+export function observeCommandResult(agent,label,status,started,{replyFailed=false,scope=null}={}){
  const outcome=handled.has(status)?'handled':notCompleted.has(status)?'not_completed':failed.has(status)?'error':null;
  if(!outcome)return false;
- return observabilityFor(agent).record(label,replyFailed?'error':outcome,performance.now()-started);
+ const elapsed=performance.now()-started,finalOutcome=replyFailed?'error':outcome;
+ if(scope)recordScopedObservation(agent,scope,label,finalOutcome,elapsed);
+ return observabilityFor(agent).record(label,finalOutcome,elapsed);
 }

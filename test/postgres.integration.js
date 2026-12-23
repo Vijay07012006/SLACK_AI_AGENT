@@ -392,6 +392,29 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
    await c.query('COMMIT');
   }finally{await c.query('ROLLBACK').catch(()=>{});await c.query('RESET ROLE').catch(()=>{});await c.query('REVOKE ALL ON public.workspace_incidents,public.workspace_incident_timeline FROM '+role).catch(()=>{});await c.query('REVOKE USAGE ON SCHEMA public FROM '+role).catch(()=>{});await c.query('DROP ROLE IF EXISTS '+role).catch(()=>{});c.release();}
  }
+ // Real scoped aggregate history, durable cooldown and ordinary-role RLS.
+ {
+  const {createObservationStore}=await import('../src/services/observation-history.js');
+  const {createObservability}=await import('../src/services/observability.js');
+  const a='a1'.repeat(32),b='b1'.repeat(32),store=createObservationStore(p),t=createObservability({clock:()=>0});
+  t.record('slack_docs','handled',15);t.record('workflow_execution','error',25);
+  let invoked=0;const snapshot=()=>{invoked++;return t.snapshot();};
+  const results=await Promise.all(Array.from({length:6},()=>store.capture(a,snapshot)));
+  assert.equal(results.filter(r=>r.status==='recorded').length,1);assert.equal(results.filter(r=>r.status==='cooldown').length,5);assert.equal(invoked,1);
+  const history=await store.list(a);assert.equal(history.length,1);assert.equal(history[0].count,2);assert.equal(history[0].meanMs,20);assert.equal(history[0].maxMs,25);assert.deepEqual(await store.list(b),[]);
+  assert.equal((await store.capture(b,()=>createObservability({clock:()=>0}).snapshot())).status,'recorded');assert.equal((await store.list(b))[0].meanMs,null);
+  assert.equal((await store.capture('f1'.repeat(32),()=>null)).status,'unavailable');
+  assert.doesNotMatch(JSON.stringify(history),/namespace|slack_docs|workflow_execution/);
+  const role='observation_lab_'+randomUUID().replaceAll('-',''),c=await p.connect();
+  try{
+   await c.query('CREATE ROLE '+role+' NOLOGIN NOSUPERUSER NOBYPASSRLS');await c.query('GRANT USAGE ON SCHEMA public TO '+role);await c.query('GRANT SELECT ON public.workspace_observation_history TO '+role);
+   await c.query('SET ROLE '+role);assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_observation_history')).rows[0].n,0);
+   await c.query('BEGIN');await c.query("SELECT set_config('slack_agent.observation_namespace',$1,true)",[a]);
+   assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_observation_history')).rows[0].n,1);
+   assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_observation_history WHERE namespace=$1',[b])).rows[0].n,0);
+   await c.query('COMMIT');
+  }finally{await c.query('ROLLBACK').catch(()=>{});await c.query('RESET ROLE').catch(()=>{});await c.query('REVOKE ALL ON public.workspace_observation_history FROM '+role).catch(()=>{});await c.query('REVOKE USAGE ON SCHEMA public FROM '+role).catch(()=>{});await c.query('DROP ROLE IF EXISTS '+role).catch(()=>{});c.release();}
+ }
  // Dedicated display-preference namespace and ordinary-role RLS proof.
  {
   const {createWorkspacePreferenceStore,verifiedWorkspaceNamespace}=await import('../src/services/workspace-preferences.js');

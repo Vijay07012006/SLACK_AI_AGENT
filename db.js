@@ -1,3 +1,4 @@
+import {initObservationHistory} from './src/services/observation-history.js';
 import {initIncidentManagement} from './src/services/incident-management.js';
 import {initEvaluationHistory} from './src/services/evaluation-history.js';
 import pg from 'pg';
@@ -98,6 +99,7 @@ export async function initDatabase() {
     await initWorkflowTemplates(client);
     await initEvaluationHistory(client);
     await initIncidentManagement(client);
+    await initObservationHistory(client);
     await client.query('COMMIT');
     logger.info('Database schema initialized and migrated');
   } catch (error) {
