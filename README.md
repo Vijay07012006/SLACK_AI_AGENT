@@ -104,3 +104,7 @@ Use `/analyze ask ...` to retrieve bounded, tagged operational notes from the ve
 ### Public release intelligence (bounded rollout)
 
 `/analyze release` privately reports matching public main-push CI evidence for this fixed repository. No GitHub credentials or deployment actions; CI is not proof of production deployment or health. [Boundaries and operator verification](docs/release-intelligence.md).
+
+### Private operational incident triage (bounded rollout)
+
+`/analyze triage` privately ranks status-only manual incident review from recent durable integration checks. No provider call, model, record mutation or retry. [Authorization, evidence boundaries and verification](docs/incident-triage.md).

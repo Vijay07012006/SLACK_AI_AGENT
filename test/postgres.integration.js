@@ -198,6 +198,15 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  assert.equal(history[1].results.groq,null);
  assert(!Object.hasOwn(history[1],'run_id'));assert(!Object.hasOwn(history[1].results,'providerId'));
  assert(!JSON.stringify(history).includes('FORBIDDEN'));assert(!JSON.stringify(history).includes('INVALID_VALUE'));
+ // Actual incident-triage transaction against disposable ledger only.
+ const {createIncidentTriage,incidentTriageResponse}=await import('../src/services/incident-triage.js');
+ const snapshot=async()=>JSON.stringify((await p.query('SELECT run_id,started_at,finished_at,results FROM operations_qa_runs ORDER BY run_id')).rows);
+ const beforeTriage=await snapshot();
+ const triage=await createIncidentTriage()({ready:true,stopping:false,readOnly:false,pool:p,webClient:{conversations:{info:async()=>({ok:true,channel:{id:'CDUMMY',name:'agent-operations',is_private:true,is_member:true,is_ext_shared:false,is_shared:false,is_org_shared:false,is_im:false,is_mpim:false,is_archived:false}})}}},{text:'triage',userId:'UDUMMY',channelId:'CDUMMY'},{OPERATIONS_QA_ENABLED:'true',SLACK_OPERATOR_IDS:'UDUMMY',SLACK_PRIVATE_CHANNEL_ID:'CDUMMY'});
+ assert.equal(triage.status,'found');assert.equal(triage.pending,1);assert.equal(triage.freshness,'recent');
+ const triageText=incidentTriageResponse(triage).text;
+ assert.match(triageText,/Pending claim/);assert.match(triageText,/not configured/);assert.doesNotMatch(triageText,/FORBIDDEN|INVALID_VALUE|integration-check-history/);
+ assert.equal(await snapshot(),beforeTriage);
  // Existing fresh claim + 19 ten-minute-old claims reaches the rolling budget.
  // Pending and completed rows count; the 2-day-old history cannot affect it.
  await p.query("INSERT INTO operations_qa_runs(run_id,started_at,finished_at,results) SELECT 'integration-check-budget-fixture-'||i,NOW()-INTERVAL '10 minutes',CASE WHEN i%2=0 THEN NULL ELSE NOW()-INTERVAL '9 minutes' END,'{}'::jsonb FROM generate_series(1,19) i");
