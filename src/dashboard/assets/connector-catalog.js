@@ -5,7 +5,7 @@
  const configs={configured:'Configured',incomplete:'Needs configuration',not_configured:'Not configured',disabled:'Disabled',unsupported:'Not supported',unknown:'Unknown'};
  const evidence={process_observed:'Local connection/channel observed',local_client_initialized:'Local client initialized',process_reported_ready:'Process reports ready',recorded_success:'Recorded success',recorded_failure:'Recorded failure',recorded_review:'Recorded result needs review',recorded_none:'No record in last seven days',recorded_unavailable:'Recorded evidence unavailable',not_verified:'Not verified',not_applicable:'Not applicable'};
  const categories={storage:'Storage',messaging:'Messaging',ai:'AI',engineering:'Engineering'};
- const anchors={postgres:'#workflow-engine',slack:'#security-center',groq:'#knowledge-search',sheets:'#security-center',email:'#security-center',github_public:'#github-release',github_signed:'#github-release',render:'#overview',workspace_install:'#security-center'};
+ const anchors={postgres:'#workflow-engine',slack:'#security-center',groq:'#knowledge-search',sheets:'#security-center',email:'#security-center',github_public:'#github-release',github_signed:'#github-release',render:'#overview',workspace_install:'#slack-installation'};
  const node=(tag,text,klass)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(klass)n.className=klass;return n;};
  const safeText=x=>typeof x==='string'&&x.length>0&&x.length<=400;
  const valid=x=>x&&ids.includes(x.id)&&Object.hasOwn(configs,x.configuration)&&Object.hasOwn(evidence,x.processEvidence)&&Object.hasOwn(evidence,x.recordedEvidence)&&Object.hasOwn(categories,x.category)&&x.anchor===anchors[x.id]&&[x.name,x.capability,x.boundary].every(safeText);

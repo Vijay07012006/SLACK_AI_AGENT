@@ -1,3 +1,4 @@
+import {registerSlackOAuthRoutes} from './src/services/slack-oauth-readiness.js';
 import {registerConnectorCatalog} from './src/services/connector-catalog.js';
 import {registerObservationHistory} from './src/services/observation-history.js';
 import {activeWorkspaceNamespace} from './src/services/workspace-preferences.js';
@@ -285,6 +286,7 @@ export class SlackAIAgent {
     registerGithubReleaseWebhook(this.app,this,express.raw({type:'application/json',limit:'256kb',inflate:false}));
     const workflowsAvailable=registerWorkflowRoutes(this.app,this,auth(),express.json({limit:'1kb',strict:true}));
     registerWorkflowTemplateRoutes(this.app,this,auth(),express.json({limit:'1kb',strict:true}));
+    registerSlackOAuthRoutes(this.app,this,auth(),express.json({limit:'512b',strict:true}));
     registerConnectorCatalog(this.app,this,auth());
     registerObservationHistory(this.app,this,auth(),express.json({limit:'512b',strict:true}));
     registerIncidentRoutes(this.app,this,auth(),express.json({limit:'512b',strict:true}));

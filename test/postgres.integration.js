@@ -434,6 +434,38 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
   agent.workspacePreferenceNamespace=otherScope;const otherwise=await buildConnectorCatalog(agent,otherScope,{...env,SLACK_PRIVATE_CHANNEL_ID:other});
   assert.equal(otherwise.find(x=>x.id==='postgres').recordedEvidence,'recorded_none');assert.equal(otherwise.find(x=>x.id==='github_signed').recordedEvidence,'recorded_none');
  }
+ // Isolated OAuth quarantine: real local session binding, state replay, expiry,
+ // encrypted staging, atomic claim, cross-scope RLS, no Slack network request.
+ {
+  const {createSlackOAuthStore,oauthConfiguration,openOAuthValue}=await import('../src/services/slack-oauth-readiness.js');
+  const {createDashboardSessionStore}=await import('../src/services/dashboard-sessions.js');
+  const {randomBytes,createHash}=await import('node:crypto');
+  const rand=()=>randomBytes(32).toString('base64url'),a='aa1b'.repeat(16),b='bb2c'.repeat(16),cScope='cc3d'.repeat(16);
+  const env={DASHBOARD_ORIGIN:'https://fixture.example.invalid',DASHBOARD_TOKEN:rand(),SLACK_OAUTH_INSTALL_ENABLED:'true',SLACK_OAUTH_CLIENT_ID:'123.456',SLACK_OAUTH_CLIENT_SECRET:rand(),SLACK_OAUTH_APP_ID:'AFIXTURE',SLACK_OAUTH_ALLOWED_TEAM_ID:'TFIXTURE',SLACK_OAUTH_ENCRYPTION_KEY:rand()};
+  const cfg=oauthConfiguration(env),sessions=createDashboardSessionStore(p),raw=await sessions.issue('owner',env.DASHBOARD_TOKEN),other=await sessions.issue('owner',env.DASHBOARD_TOKEN),store=createSlackOAuthStore(p);
+  const begins=await Promise.all(Array.from({length:4},()=>store.begin(a,cfg,raw)));assert.equal(begins.filter(Boolean).length,1);const attempt=begins.find(Boolean),code='fictional-code-'+rand();
+  assert.equal(await store.status(a,cfg,raw,attempt.browser),'awaiting_callback');assert.equal(await store.stage(b,cfg,attempt.state,attempt.browser,code),false);assert.equal(await store.stage(a,cfg,rand(),attempt.browser,code),false);assert.equal(await store.stage(a,cfg,attempt.state,rand(),code),false);
+  const stages=await Promise.all(Array.from({length:4},()=>store.stage(a,cfg,attempt.state,attempt.browser,code)));assert.equal(stages.filter(Boolean).length,1);
+  const encrypted=(await p.query('SELECT encrypted_code FROM public.workspace_oauth_attempts WHERE namespace=$1',[a])).rows[0].encrypted_code;assert.ok(!encrypted.includes(Buffer.from(code)));
+  assert.equal(await store.status(a,cfg,other,attempt.browser),'pending_other_session');assert.equal(await store.claim(a,cfg,other,attempt.browser),null);
+  const claims=await Promise.all(Array.from({length:4},()=>store.claim(a,cfg,raw,attempt.browser)));assert.equal(claims.filter(Boolean).length,1);const claim=claims.find(Boolean);assert.equal(claim.code,code);
+  assert.equal((await p.query('SELECT encrypted_code FROM public.workspace_oauth_attempts WHERE namespace=$1',[a])).rows[0].encrypted_code,null);assert.equal(await store.begin(a,cfg,raw),null);
+  const token='xo'+'xb-'+randomBytes(24).toString('hex');assert.equal(await store.complete(b,cfg,raw,claim.reference,token),false);
+  assert.equal(await store.complete(a,cfg,raw,claim.reference,token),true);assert.equal(await store.complete(a,cfg,raw,claim.reference,token),false);
+  assert.equal(await store.status(a,cfg,raw,attempt.browser),'quarantined');assert.equal(await store.status(a,oauthConfiguration({...env,SLACK_OAUTH_ENCRYPTION_KEY:rand()}),raw,attempt.browser),'configuration_changed');
+  const encryptedToken=(await p.query('SELECT encrypted_token FROM public.workspace_oauth_quarantine WHERE namespace=$1',[a])).rows[0].encrypted_token;assert.ok(!encryptedToken.includes(Buffer.from(token)));
+  const ref=createHash('sha256').update('slack-agent:oauth:installation:v1\0').update(cfg.appId+':'+cfg.teamId).digest('hex');assert.equal(openOAuthValue(cfg,'bot-token',a,ref,encryptedToken),token);
+  const expired=await store.begin(b,cfg,raw);await p.query("UPDATE public.workspace_oauth_attempts SET created_at=clock_timestamp()-INTERVAL '8 minutes',expires_at=clock_timestamp()-INTERVAL '1 minute' WHERE namespace=$1",[b]);
+  assert.equal(await store.stage(b,cfg,expired.state,expired.browser,code),false);const next=await store.begin(b,cfg,raw);assert.ok(next);assert.equal(await store.stage(b,cfg,next.state,next.browser,code),true);
+  await p.query("UPDATE public.workspace_oauth_attempts SET encrypted_code=set_byte(encrypted_code,0,(get_byte(encrypted_code,0)+1)%256) WHERE namespace=$1",[b]);await assert.rejects(store.claim(b,cfg,raw,next.browser),/Installation unavailable/);
+  const third=await store.begin(cScope,cfg,other);assert.equal(await store.stage(cScope,cfg,third.state,third.browser,code),true);const thirdClaim=await store.claim(cScope,cfg,other,third.browser);assert.ok(thirdClaim);await sessions.revoke(other);assert.equal(await store.complete(cScope,cfg,other,thirdClaim.reference,token),false);
+  assert.equal(await store.quarantineUncertain(cScope,cfg,thirdClaim.reference),true);assert.equal(await store.begin(cScope,cfg,raw),null);
+  const role='oauth_lab_'+randomUUID().replaceAll('-',''),client=await p.connect();
+  try{
+   await client.query('CREATE ROLE '+role+' NOLOGIN NOSUPERUSER NOBYPASSRLS');await client.query('GRANT USAGE ON SCHEMA public TO '+role);await client.query('GRANT SELECT ON public.workspace_oauth_attempts,public.workspace_oauth_quarantine TO '+role);await client.query('SET ROLE '+role);
+   assert.equal((await client.query('SELECT count(*)::int AS n FROM public.workspace_oauth_attempts')).rows[0].n,0);await client.query('BEGIN');await client.query("SELECT set_config('slack_agent.oauth_namespace',$1,true)",[b]);assert.equal((await client.query('SELECT count(*)::int AS n FROM public.workspace_oauth_quarantine')).rows[0].n,0);assert.equal((await client.query('SELECT count(*)::int AS n FROM public.workspace_oauth_attempts')).rows[0].n,1);await client.query('COMMIT');
+  }finally{await client.query('ROLLBACK').catch(()=>{});await client.query('RESET ROLE').catch(()=>{});await client.query('REVOKE ALL ON public.workspace_oauth_attempts,public.workspace_oauth_quarantine FROM '+role).catch(()=>{});await client.query('REVOKE USAGE ON SCHEMA public FROM '+role).catch(()=>{});await client.query('DROP ROLE IF EXISTS '+role).catch(()=>{});client.release();}
+ }
  // Dedicated display-preference namespace and ordinary-role RLS proof.
  {
   const {createWorkspacePreferenceStore,verifiedWorkspaceNamespace}=await import('../src/services/workspace-preferences.js');
