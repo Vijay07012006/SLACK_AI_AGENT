@@ -84,6 +84,10 @@ The current code denies real-member profile collection, member analysis, CRM/ign
 
 The [synthetic worker laboratory](synthetic-worker.md) is an explicit local disposable-database CLI for the one fictional computation type, not a live worker, production scheduler or external action executor. Candidate fixture tests check default denial, aggregate-only authorization, bounded local execution and isolation. Report final integrated regression counts, disposable PostgreSQL/CI results and separately approved live deployment/receipt evidence only after those gates finish; PR #9 evidence does not prove a new release.
 
-## Security & Reliability Center candidate
+## Security & Reliability Center merged baseline
 
-The preceding merged [PR #12](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/12) baseline (commit `04bc4bcbf16f78c44382a3f39b5b5e4b6e02099c`) recorded 188 offline tests and [four successful CI jobs](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51298094316). The new [owner-only center](security-reliability-center.md) separates configuration and last-known state from completed diagnostic evidence. Its 193 local offline regression tests passed. Verify exact integrated CI and deployment separately; neither a fixture nor an earlier production receipt proves current provider health or owner browser login.
+The preceding merged [PR #12](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/12) baseline (commit `04bc4bcbf16f78c44382a3f39b5b5e4b6e02099c`) recorded 188 offline tests and [four successful CI jobs](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51298094316). The new [owner-only center](security-reliability-center.md) separates configuration and last-known state from completed diagnostic evidence. Its 193 local offline regression tests passed, and [PR #13 exact-head CI](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51316219569) completed all four jobs successfully before merge to main. Deployment and live authenticated behavior remain separate evidence; neither a fixture nor an earlier production receipt proves current provider health or owner browser login.
+
+## Public release intelligence candidate
+
+See [release intelligence](release-intelligence.md) for the fixed repository, authorization boundary, bounded GETs, abstention behavior and mock-only verification. Exact integrated CI, deployment and any live command result remain separate gates.
