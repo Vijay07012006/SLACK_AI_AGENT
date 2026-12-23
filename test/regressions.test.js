@@ -116,7 +116,7 @@ test('actual Slack handlers deny unauthorized dummy user before any lookup or DB
     await handlers['/analyze']({command:{user_id:'UTEST2',channel_id:'CDUMMY',text:'UTEST1'},ack:async()=>{},respond,client:{}});
     await handlers['crm_add']({ack:async()=>{},body:{user:{id:'UTEST2'},channel:{id:'CDUMMY'},actions:[{value:'42'}]},respond});
     await handlers['team_join']({event:{user:{id:'UTEST2'}}});
-    assert.deepEqual(messages.map(x=>x.text),['Not authorized to analyze members.','Not authorized.']);assert.equal(queueCalls,0);
+    assert.deepEqual(messages.map(x=>x.text),['Not authorized for private operations.','Not authorized.']);assert.equal(queueCalls,0);
   }finally{for(const key of envKeys){if(prev[key]===undefined)delete process.env[key];else process.env[key]=prev[key];}}
 });
 test('remote database config enforces verified certificate; local non-TLS is explicit',async()=>{

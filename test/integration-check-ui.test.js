@@ -5,8 +5,8 @@ import {readFileSync} from 'node:fs';
 import {renderDashboard,demoDashboardView} from '../src/dashboard/render.js';
 
 const src=readFileSync(new URL('../src/dashboard/assets/dashboard.js',import.meta.url),'utf8');
-function harness(response,{aggregateOnly=false}={}){
- const doc={activeElement:null,hidden:false},ids={},requests=[];
+function harness(response,{aggregateOnly=false,session=false}={}){
+ const doc={activeElement:null,hidden:false},ids={},requests=[],destinations=[];
  class Element{
   constructor(id){this.id=id;this.dataset={};this.value='all';this.events={};this.hidden=false;this.disabled=false;this.open=false;this.textContent='';}
   addEventListener(n,f){this.events[n]=f;}fire(n,event={preventDefault(){}}){return this.events[n]?.(event);}
@@ -14,11 +14,11 @@ function harness(response,{aggregateOnly=false}={}){
   showModal(){this.open=true;}close(){this.open=false;this.fire('close');}
  }
  for(const key of ['controls','member-rows','main','member-search','score-filter','status-filter','member-sort','reset-filter','empty-row','result-count','refresh-now','refresh-status','provider-check','check-results','check-dialog','check-cancel','check-confirm','check-summary','check-providers',...['database','groq','sheets','privateChannel','slack','email'].map(k=>'check-state-'+k)])ids[key]=new Element(key);
- ids.main.dataset={live:'true',threshold:'85'};ids['member-search'].value='';
+ ids.main.dataset={live:'true',threshold:'85',...(session?{session:'true',dashboardRole:'owner'}:{})};ids['member-search'].value='';
  if(aggregateOnly)for(const key of ['controls','member-rows','member-search','score-filter','status-filter','member-sort','reset-filter','empty-row','result-count'])delete ids[key];
  doc.getElementById=id=>ids[id];doc.querySelectorAll=()=>[];
- vm.runInNewContext(src,{document:doc,Intl,Array,Number,Boolean,String,Object,Error,AbortSignal,setInterval(){},fetch:async(path,opts)=>{requests.push({path,opts});return response();}});
- return {ids,requests,doc};
+ vm.runInNewContext(src,{document:doc,location:{origin:'https://fixture.invalid',replace:path=>destinations.push(path)},Intl,Array,Number,Boolean,String,Object,Error,AbortSignal,setInterval(){},fetch:async(path,opts)=>{requests.push({path,opts});return response();}});
+ return {ids,requests,doc,destinations};
 }
 test('live renderer includes accessible dialog and status-only persisted evidence; demo has neither',()=>{
  const live=renderDashboard({...demoDashboardView(),demo:false,providerCheck:{finished_at:'2026-12-23T05:00:00Z',run_id:'SECRET_RUN',results:{email:'accepted',groq:'passed',slack:'<script>ATTACK</script>',providerId:'SECRET_PROVIDER'}}});
@@ -68,4 +68,13 @@ test('aggregate-only live dashboard still enables owner checks without member DO
  assert.equal(typeof ids['refresh-now'].events.click,'function');
  ids['provider-check'].fire('click');await ids['check-confirm'].fire('click');
  assert.equal(requests.length,1);assert.equal(ids['check-results'].dataset.state,'success');
+});
+
+test('cookie owner operations hide retained owner view and never retry on forbidden or unavailable session',async()=>{
+ for(const status of [403,503]){
+  const {ids,requests,destinations}=harness(async()=>({status,ok:false}),{aggregateOnly:true,session:true});
+  ids['provider-check'].fire('click');await ids['check-confirm'].fire('click');
+  assert.equal(requests.length,1);assert.equal(ids.main.hidden,true);assert.equal(ids['provider-check'].disabled,true);
+  assert.deepEqual(destinations,['/dashboard']);
+ }
 });

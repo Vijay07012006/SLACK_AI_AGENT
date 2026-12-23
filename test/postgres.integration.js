@@ -20,6 +20,98 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  const server=legacyAgent.app.listen(0,'127.0.0.1');
  try{await new Promise(r=>server.once('listening',r));const response=await fetch('http://127.0.0.1:'+server.address().port+'/dashboard',{headers:{authorization:'Bearer '+process.env.DASHBOARD_TOKEN}});assert.equal(response.status,200);assert.doesNotMatch(await response.text(),/Synthetic legacy/);assert.equal((await p.query("SELECT COUNT(*) AS count FROM information_schema.columns WHERE table_name='member_analyses' AND column_name='crm_sync_state'")).rows[0].count,'0');}finally{await new Promise(r=>server.close(r));delete process.env.DASHBOARD_TOKEN;}
  await Promise.all([db.initDatabase(),db.initDatabase()]);
+ // Durable session state and role login budget, real isolated PostgreSQL.
+ {
+ const {createDashboardSessionStore}=await import('../src/services/dashboard-sessions.js');
+ const sessions=createDashboardSessionStore(p);
+ const env={DASHBOARD_TOKEN:'a'.repeat(43),DASHBOARD_VIEWER_TOKEN:'b'.repeat(43)};
+ const ownerSession=await sessions.issue('owner',env.DASHBOARD_TOKEN);
+ const viewerSession=await sessions.issue('viewer',env.DASHBOARD_VIEWER_TOKEN);
+ assert.match(ownerSession,/^[A-Za-z0-9_-]{43}$/);assert.notEqual(ownerSession,viewerSession);
+ assert.equal(await sessions.resolve(ownerSession,env),'owner');
+ assert.equal(await sessions.resolve(viewerSession,env),'viewer');
+ const persisted=JSON.stringify((await p.query('SELECT * FROM dashboard_sessions')).rows);
+ for(const secret of [ownerSession,viewerSession,env.DASHBOARD_TOKEN,env.DASHBOARD_VIEWER_TOKEN])assert(!persisted.includes(secret));
+ assert.equal(await sessions.resolve(ownerSession,{...env,DASHBOARD_TOKEN:'c'.repeat(43)}),null);
+ assert.equal(await sessions.resolve(viewerSession,{...env,DASHBOARD_VIEWER_TOKEN:env.DASHBOARD_TOKEN}),null);
+ assert.equal(await sessions.resolve(viewerSession,{DASHBOARD_TOKEN:env.DASHBOARD_TOKEN}),null);
+ // Database time governs idle expiry and touches, without changing creation time.
+ const old=(await p.query("UPDATE dashboard_sessions SET created_at=NOW()-INTERVAL '1 day',last_seen_at=NOW()-INTERVAL '6 minutes' WHERE role='owner' RETURNING created_at,last_seen_at")).rows[0];
+ assert.equal(await sessions.resolve(ownerSession,env),'owner');
+ const touched=(await p.query("SELECT created_at,last_seen_at FROM dashboard_sessions WHERE role='owner'")).rows[0];
+ assert.equal(+touched.created_at,+old.created_at);assert(+touched.last_seen_at>+old.last_seen_at);
+ assert.equal(await sessions.resolve(ownerSession,env),'owner');
+ const unchanged=(await p.query("SELECT last_seen_at FROM dashboard_sessions WHERE role='owner'")).rows[0];
+ assert.equal(+unchanged.last_seen_at,+touched.last_seen_at);
+ await p.query("UPDATE dashboard_sessions SET created_at=NOW()-INTERVAL '1 day',last_seen_at=NOW()-INTERVAL '13 hours' WHERE role='viewer'");
+ assert.equal(await sessions.resolve(viewerSession,env),null);
+ await p.query("UPDATE dashboard_sessions SET created_at=NOW()-INTERVAL '8 days' WHERE role='owner'");
+ assert.equal(await sessions.resolve(ownerSession,env),null);
+ const revoked=await sessions.issue('owner',env.DASHBOARD_TOKEN);
+ assert.equal(await sessions.revoke(revoked),true);assert.equal(await sessions.resolve(revoked,env),null);assert.equal(await sessions.revoke(revoked),false);
+ // Concurrent issuance uses one role lock and maintains a fixed active cap.
+ const concurrentSessions=await Promise.all(Array.from({length:14},()=>sessions.issue('owner',env.DASHBOARD_TOKEN)));
+ assert.equal((await p.query("SELECT COUNT(*)::int AS count FROM dashboard_sessions WHERE role='owner'")).rows[0].count,10);
+ const validSessions=await Promise.all(concurrentSessions.map(id=>sessions.resolve(id,env)));
+ assert.equal(validSessions.filter(role=>role==='owner').length,10);
+ // Concurrent budget consumes at most 20 attempts; denied attempts never extend the window.
+ const attempt=await Promise.all(Array.from({length:28},()=>sessions.reserveLoginAttempt('owner')));
+ assert.equal(attempt.filter(Boolean).length,20);
+ const budget=(await p.query("SELECT started_at,attempts FROM dashboard_login_budget WHERE role='owner'")).rows[0];
+ assert.equal(budget.attempts,20);assert.equal(await sessions.reserveLoginAttempt('owner'),false);
+ const blocked=(await p.query("SELECT started_at,attempts FROM dashboard_login_budget WHERE role='owner'")).rows[0];
+ assert.deepEqual(blocked,budget);
+ assert.equal(await sessions.reserveLoginAttempt('viewer'),true);
+ await p.query("UPDATE dashboard_login_budget SET started_at=NOW()-INTERVAL '2 minutes' WHERE role='owner'");
+ assert.equal(await sessions.reserveLoginAttempt('owner'),true);
+ assert.equal((await p.query("SELECT attempts FROM dashboard_login_budget WHERE role='owner'")).rows[0].attempts,1);
+ assert.equal((await p.query('SELECT COUNT(*)::int AS count FROM dashboard_login_budget')).rows[0].count,2);
+ }
+
+
+ // Actual HTTP session routes + real migrated PostgreSQL store together.
+ // Cookie is carried manually over loopback HTTP: the synthetic HTTPS Origin
+ // exercises server checks; browser HTTPS/Secure behavior is not simulated.
+ {
+ const keys=['DASHBOARD_TOKEN','DASHBOARD_VIEWER_TOKEN','DASHBOARD_ORIGIN'];
+ const previous=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ const origin='https://dashboard.example.invalid';
+ Object.assign(process.env,{DASHBOARD_TOKEN:'http-fixture-owner-token-'.repeat(2),DASHBOARD_VIEWER_TOKEN:'d'.repeat(43),DASHBOARD_ORIGIN:origin});
+ const agent=Object.create(SlackAIAgent.prototype);agent.app=express();agent.pool=p;agent.readOnly=false;agent.ready=true;
+ agent.setupExpress();
+ const httpServer=agent.app.listen(0,'127.0.0.1');
+ try {
+  await new Promise((resolve,reject)=>{httpServer.once('listening',resolve);httpServer.once('error',reject);});
+  const base='http://127.0.0.1:'+httpServer.address().port;
+  const before=(await p.query("SELECT member_id,member_name,fit_score FROM member_analyses ORDER BY member_id")).rows;
+  const signIn=await fetch(base+'/login');assert.equal(signIn.status,200);assert.match(await signIn.text(),/name="password"/);
+  for(const [username,password] of [['admin',process.env.DASHBOARD_TOKEN],['viewer',process.env.DASHBOARD_VIEWER_TOKEN]]){
+   const login=await fetch(base+'/login',{method:'POST',redirect:'manual',headers:{Origin:origin,'Sec-Fetch-Site':'same-origin','Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({username,password})});
+   assert.equal(login.status,303);assert.equal(login.headers.get('location'),'/dashboard');
+   const setCookie=login.headers.get('set-cookie')??'';
+   assert.ok(/^__Host-slack-agent-session=[A-Za-z0-9_-]{43}; Path=\/; Max-Age=604800; HttpOnly; Secure; SameSite=Strict$/.test(setCookie),'Expected secure session cookie attributes');
+   const cookie=setCookie.split(';')[0],sessionValue=cookie.split('=')[1];
+   const headers={Cookie:cookie,'Sec-Fetch-Site':'same-origin',Accept:'text/html'};
+   const page=await fetch(base+'/dashboard',{headers,redirect:'manual'});assert.equal(page.status,200);
+   const html=await page.text();
+   assert.ok(!html.includes(password)&&!html.includes(sessionValue),'Credentials and session values must not appear in HTML');
+   assert.doesNotMatch(html,/Synthetic legacy/);
+   if(username==='admin')assert.match(html,/Run integration check/);
+   else {assert.doesNotMatch(html,/Run integration check|audit-history-data/);const forbidden=await fetch(base+'/status',{headers,redirect:'manual'});assert.equal(forbidden.status,403);}
+   const signOut=await fetch(base+'/logout',{method:'POST',headers:{Cookie:cookie,Origin:origin,'Sec-Fetch-Site':'same-origin'},redirect:'manual'});
+   assert.equal(signOut.status,303);assert.equal(signOut.headers.get('location'),'/login');
+   assert.ok((signOut.headers.get('set-cookie')??'').includes('Max-Age=0'),'Expected cookie clearing after logout');
+   const oldCookie=await fetch(base+'/dashboard',{headers,redirect:'manual'});
+   // Fetch is a simulated client, not a browser navigation (mode=cors).
+   assert.equal(oldCookie.status,401);
+  }
+  assert.deepEqual((await p.query("SELECT member_id,member_name,fit_score FROM member_analyses ORDER BY member_id")).rows,before);
+ }finally{
+  await new Promise(resolve=>httpServer.close(resolve));
+  for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
+ }
+ }
+
  // Real queue claims across independent pools; only synthetic metadata, no providers.
  const {createDurableQueue,JOB_TYPE}=await import('../src/services/durable-queue.js');
  const {Pool}= (await import('pg')).default;

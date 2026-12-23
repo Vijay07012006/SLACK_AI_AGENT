@@ -20,7 +20,7 @@ export function isAllowedDM(userId,env=process.env){return env.AUTO_DM_ENABLED==
 // Viewer enrollment is opt-in. Generate a separate 32-byte random base64url token.
 const digest=s=>createHash('sha256').update(s).digest();
 const equalSecret=(a,b)=>timingSafeEqual(digest(a),digest(b));
-function parseCredential(header){
+export function parseCredential(header){
   if(typeof header!=='string'||header.length>4096)return null;
   const bearer=/^Bearer ([^\s,]+)$/i.exec(header);
   if(bearer)return {candidate:bearer[1],role:null};
@@ -34,23 +34,31 @@ function parseCredential(header){
   if(!match)return null;
   return {candidate:match[2],role:match[1]==='admin'?'owner':'viewer'};
 }
+export function dashboardCredentials(env=process.env){
+  const owner=env.DASHBOARD_TOKEN;
+  if(typeof owner!=='string'||owner.length<32)return {owner:null,viewer:null};
+  const configuredViewer=env.DASHBOARD_VIEWER_TOKEN;
+  const viewer=typeof configuredViewer==='string'&&/^[A-Za-z0-9_-]{43,128}$/.test(configuredViewer)&&!equalSecret(configuredViewer,owner)?configuredViewer:null;
+  return {owner,viewer};
+}
+export function hasDuplicateHeader(req,name){
+  return Array.isArray(req.rawHeaders)&&req.rawHeaders.filter((v,i)=>i%2===0&&v.toLowerCase()===name).length>1;
+}
+export function verifiedDashboardRole(credential,env=process.env){
+  const {owner,viewer}=dashboardCredentials(env);
+  if(!owner||!credential||typeof credential.candidate!=='string'||credential.candidate.length>4096)return null;
+  const ownerMatch=equalSecret(credential.candidate,owner);
+  const viewerMatch=viewer!==null&&equalSecret(credential.candidate,viewer);
+  if(ownerMatch&&credential.role!=='viewer')return 'owner';
+  if(viewerMatch&&credential.role!=='owner')return 'viewer';
+  return null;
+}
 export function dashboardAuth(env=process.env,{allowViewer=false}={}){
   return (req,res,next)=>{
     res.set('Cache-Control','no-store');
-    const ownerToken=env.DASHBOARD_TOKEN;
-    if(typeof ownerToken!=='string'||ownerToken.length<32)return res.status(503).send('Dashboard access is not configured');
-    const configuredViewer=env.DASHBOARD_VIEWER_TOKEN;
-    const viewerToken=typeof configuredViewer==='string'&&/^[A-Za-z0-9_-]{43,128}$/.test(configuredViewer)&&!equalSecret(configuredViewer,ownerToken)?configuredViewer:null;
-    const raw=Array.isArray(req.rawHeaders)?req.rawHeaders:null;
-    const duplicates=raw&&raw.filter((v,i)=>i%2===0&&v.toLowerCase()==='authorization').length>1;
-    const credential=duplicates?null:parseCredential(req.get('authorization'));
-    let role;
-    if(credential){
-      const ownerMatch=equalSecret(credential.candidate,ownerToken);
-      const viewerMatch=viewerToken!==null&&equalSecret(credential.candidate,viewerToken);
-      if(ownerMatch&&credential.role!=='viewer')role='owner';
-      else if(viewerMatch&&credential.role!=='owner')role='viewer';
-    }
+    if(!dashboardCredentials(env).owner)return res.status(503).send('Dashboard access is not configured');
+    const credential=hasDuplicateHeader(req,'authorization')?null:parseCredential(req.get('authorization'));
+    const role=verifiedDashboardRole(credential,env);
     if(!role){res.set('WWW-Authenticate','Basic realm="Slack Agent Dashboard"');return res.status(401).send('Unauthorized');}
     if(role==='viewer'&&!allowViewer)return res.status(403).send('Forbidden');
     req.dashboardRole=role;
