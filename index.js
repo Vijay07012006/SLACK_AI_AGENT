@@ -1,3 +1,4 @@
+import {slackProjectSearch,slackSearchResponse,registerKnowledgeSearch} from './src/services/grounded-search.js';
 import {registerWorkflowTemplateRoutes} from './src/services/workflow-templates.js';
 import {registerWorkflowRoutes} from './src/services/workflow-engine.js';
 import {registerGithubReleaseWebhook,githubReleaseScope,readGithubReleaseEvidence,releaseEventConfig} from './src/services/github-release-events.js';
@@ -171,6 +172,11 @@ export class SlackAIAgent {
       };
       try {
         const text = (command.text || "").trim();
+        if (/^search(?:\s|$)/i.test(text)) {
+          const result=await slackProjectSearch(this,{userId:command.user_id,channelId:command.channel_id,query:text.slice(6).trim()});
+          await say(slackSearchResponse(result));
+          return;
+        }
         if (/^access(?:\s|$)/i.test(text)) {
           if (text.toLowerCase()!=='access') { await say('Usage: /analyze access'); return; }
           const result=await tenantAccessStatus(this,{command,context});
@@ -272,6 +278,7 @@ export class SlackAIAgent {
     registerGithubReleaseWebhook(this.app,this,express.raw({type:'application/json',limit:'256kb',inflate:false}));
     const workflowsAvailable=registerWorkflowRoutes(this.app,this,auth(),express.json({limit:'1kb',strict:true}));
     registerWorkflowTemplateRoutes(this.app,this,auth(),express.json({limit:'1kb',strict:true}));
+    const knowledgeSearchAvailable=registerKnowledgeSearch(this.app,this,auth(),express.json({limit:'1kb',strict:true}));
     this.app.get("/demo",(_req,res)=>process.env.DEMO_ENABLED==="true"?dashboardHeaders(res).send(renderDashboard(demoDashboardView())):res.sendStatus(404));
 
     // Health check
@@ -334,7 +341,7 @@ export class SlackAIAgent {
         }
         await client.query('COMMIT');
         const securityStatus=buildSecurityCenterStatus(this,process.env,{dashboardReadSucceeded:true});
-        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected,securityStatus,githubRelease,workflowsEnabled:req.dashboardSession===true&&workflowsAvailable(),observability:req.dashboardSession===true?observabilityFor(this).snapshot():null,passkeyEnabled:req.dashboardSession===true&&passkeysAvailable(),workspacePreferencesEnabled:req.dashboardSession===true&&workspacePreferencesAvailable()}));
+        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected,securityStatus,githubRelease,workflowsEnabled:req.dashboardSession===true&&workflowsAvailable(),knowledgeSearchEnabled:req.dashboardSession===true&&knowledgeSearchAvailable(),observability:req.dashboardSession===true?observabilityFor(this).snapshot():null,passkeyEnabled:req.dashboardSession===true&&passkeysAvailable(),workspacePreferencesEnabled:req.dashboardSession===true&&workspacePreferencesAvailable()}));
       } catch (error) {
         if(client)try{await client.query('ROLLBACK');}catch{}
         res.status(500).send('Dashboard unavailable');

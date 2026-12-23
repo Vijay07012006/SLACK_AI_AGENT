@@ -329,3 +329,12 @@ footer span{max-width:100ch}
 #fictional-workflow-run{margin-bottom:8px}
 @media(max-width:930px){.workflow-template-controls{grid-template-columns:repeat(2,minmax(0,1fr))}.workflow-template-controls label{grid-column:1/-1}}
 @media(max-width:620px){.workflow-graph{flex-direction:column}.workflow-connector{transform:rotate(90deg);height:14px}.workflow-designer-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}.workflow-designer-toolbar label{grid-column:1/-1}.workflow-node-actions .workflow-node-button{flex:1 1 70px}.workflow-template-controls button{min-height:44px}}
+
+/* Grounded evidence: bounded, readable sources, no model-generated HTML. */
+.knowledge-search-controls{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(0,1fr) auto;align-items:end;gap:10px;border:0;padding:0;margin:14px 0;min-width:0}
+.knowledge-search-controls label{display:grid;gap:6px;font-size:13px;font-weight:650;min-width:0}
+.knowledge-search-controls input,.knowledge-search-controls select{width:100%;min-width:0;min-height:44px;padding:8px 10px;border:1px solid #cbd5e2;border-radius:8px;background:#fff;color:var(--ink);font:inherit}
+.knowledge-result{border:1px solid var(--subtle);border-radius:8px;padding:14px;margin:10px 0;min-width:0;background:#f9fbfc}
+.knowledge-result h3{margin:8px 0 2px;font-size:15px;overflow-wrap:anywhere}.knowledge-result .muted{margin:0;font-size:12px}
+.knowledge-excerpt{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;font-size:13px}.knowledge-result a{font-size:13px;font-weight:650;overflow-wrap:anywhere}
+@media(max-width:760px){.knowledge-search-controls{grid-template-columns:minmax(0,1fr)}.knowledge-search-controls button{width:100%}}
