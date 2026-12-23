@@ -45,31 +45,39 @@ test('missing, empty or malformed metadata and unsuccessful auth return unknown'
   assert.equal(called,false);
  }
 });
-test('transport errors and request or response-body timeouts are bounded and sanitized',async()=>{
+test('transport errors and request or response-body timeouts are bounded and sanitized',async t=>{
  assert.equal(await checkSlackHistoryScope(token,{fetchImpl:async()=>{throw new Error('PRIVATE_FIXTURE_TRANSPORT_TOKEN');}}),'unknown');
+ t.mock.timers.enable({apis:['setTimeout']});
  for(const hangBody of [false,true]){
-  let signal;const t0=Date.now();
+  let signal,bodyStarted=false,settled=false;
   const fetchImpl=async(_url,options)=>{
    signal=options.signal;
    if(!hangBody)return new Promise(()=>{});
-   return fakeResponse('groups:history',{ok:true},{json:()=>new Promise(()=>{})});
+   return fakeResponse('groups:history',{ok:true},{json:()=>{bodyStarted=true;return new Promise(()=>{});}});
   };
-  const result=await checkSlackHistoryScope(token,{fetchImpl,timeoutMs:15});
-  assert.equal(result,'unknown');assert.ok(Date.now()-t0<2000);assert.equal(signal.aborted,true);
+  const result=checkSlackHistoryScope(token,{fetchImpl,timeoutMs:15}).then(value=>{settled=true;return value;});
+  // Let the successful header path reach its deliberately hung JSON body.
+  await Promise.resolve();await Promise.resolve();
+  assert.equal(bodyStarted,hangBody);
+  t.mock.timers.tick(14);
+  await Promise.resolve();
+  assert.equal(settled,false);assert.equal(signal.aborted,false);
+  t.mock.timers.tick(1);
+  assert.equal(signal.aborted,true);assert.equal(await result,'unknown');assert.equal(settled,true);
  }
 });
 function mockAgent({failSlack=false}={}){
  const a=Object.create(SlackAIAgent.prototype);a.readOnly=true;a.ready=false;
- a.pool={query:async q=>{assert.equal(q.text,'SELECT 1 FROM member_analyses LIMIT 1');return {rows:[]};}};
- a.webClient={conversations:{info:async()=>({ok:true,channel:{is_private:true,is_member:true,is_ext_shared:false}}),history:async()=>assert.fail('History must not be read')},chat:{postMessage:async()=>assert.fail('No notification allowed')}};
+ a.pool={query:async q=>{assert.equal(q.text,'SELECT 1');return {rows:[]};}};
+ a.webClient={conversations:{info:async()=>({ok:true,channel:{id:'CDUMMY',is_private:true,is_member:true,is_ext_shared:false,is_shared:false,is_org_shared:false,is_im:false,is_mpim:false,is_archived:false}}),history:async()=>assert.fail('History must not be read')},chat:{postMessage:async()=>assert.fail('No notification allowed')}};
  a.slackApp={start:async()=>{if(failSlack)throw new Error('invalid_auth');}};
  a.app={listen:(_port,callback)=>{callback();return {};}};
  return a;
 }
 test('actual start path launches only once after readiness without waiting; failure does not probe Slack',async()=>{
- const originalFetch=globalThis.fetch,oldToken=process.env.SLACK_BOT_TOKEN,oldInfo=logger.info,oldWarn=logger.warn;
+ const originalFetch=globalThis.fetch,oldToken=process.env.SLACK_BOT_TOKEN,oldChannel=process.env.SLACK_PRIVATE_CHANNEL_ID,oldInfo=logger.info,oldWarn=logger.warn;
  let requests=0,resolveFetch;const logs=[];const a=mockAgent();
- process.env.SLACK_BOT_TOKEN=token;
+ process.env.SLACK_BOT_TOKEN=token;process.env.SLACK_PRIVATE_CHANNEL_ID='CDUMMY';
  logger.info=message=>logs.push(message);logger.warn=message=>logs.push(message);
  globalThis.fetch=async(url,options)=>{
    assert.equal(a.ready,true);assert.equal(a.slackConnected,true);
@@ -79,13 +87,17 @@ test('actual start path launches only once after readiness without waiting; fail
  };
  try{
    await a.start();
-   assert.equal(a.ready,true);assert.equal(requests,1);
+   assert.equal(a.ready,true);assert.equal(a.privateChannelVerified,true);assert.equal(requests,1);
    assert.equal(logs.some(x=>x.includes('Slack bot groups:history scope:')),false);
    await a.start();assert.equal(requests,1);
    resolveFetch(fakeResponse('chat:write,groups:history',{ok:true,user:'PRIVATE_FIXTURE_ID'}));
    assert.equal(await a.slackScopeCheckPromise,'present');
    assert.deepEqual(logs.filter(x=>x.includes('Slack bot groups:history scope:')),['Slack bot groups:history scope: present']);
    assert.doesNotMatch(logs.join('\n'),/PRIVATE_FIXTURE_ID|synthetic-scope-check-fixture-token|chat:write,groups:history/);
+   // Warm startup must reject missing/mismatched/shared metadata even if the
+   // previous startup verified it. Read-only mode may still expose readiness.
+   a.webClient.conversations.info=async()=>({ok:true,channel:{id:'CDUMMY',is_private:true,is_member:true,is_org_shared:true}});
+   await a.start();assert.equal(a.privateChannelVerified,false);assert.equal(requests,1);
    const failed=mockAgent({failSlack:true});await failed.start();
    assert.equal(failed.ready,true);assert.equal(failed.slackConnected,false);assert.equal(requests,1);assert.equal(failed.slackScopeCheckPromise,undefined);
  }finally{
@@ -93,5 +105,6 @@ test('actual start path launches only once after readiness without waiting; fail
    if(a.slackScopeCheckPromise)await a.slackScopeCheckPromise;
    globalThis.fetch=originalFetch;logger.info=oldInfo;logger.warn=oldWarn;
    if(oldToken===undefined)delete process.env.SLACK_BOT_TOKEN;else process.env.SLACK_BOT_TOKEN=oldToken;
+   if(oldChannel===undefined)delete process.env.SLACK_PRIVATE_CHANNEL_ID;else process.env.SLACK_PRIVATE_CHANNEL_ID=oldChannel;
  }
 });

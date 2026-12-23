@@ -51,7 +51,7 @@ const buildAgent=(state=ledger())=>{
  };
  a.dependencies={analyzeWithAI:async(_model,member)=>{assert.equal(member.title,'Synthetic QA engineer');calls.push('ai');},saveMemberAnalysis:async()=>assert.fail('Unexpected write')};
  a.sheetsAuth={};a.verifySheet=async()=>calls.push('sheets');
- a.webClient={conversations:{info:async()=>({ok:true,channel:{is_private:true,is_member:true}})},chat:{postMessage:async p=>{assert.match(p.text,/PRODUCTION CHECK/);assert.match(p.text,/No member or CRM record was created/);assert.equal(p.blocks[0].type,'header');assert.equal(p.unfurl_links,false);assert.equal(p.unfurl_media,false);calls.push('slack');return {ok:true};}}};
+ a.webClient={conversations:{info:async()=>({ok:true,channel:{id:'CDUMMY',is_private:true,is_member:true,is_ext_shared:false,is_shared:false,is_org_shared:false,is_im:false,is_mpim:false,is_archived:false}})},chat:{postMessage:async p=>{assert.match(p.text,/PRODUCTION CHECK/);assert.match(p.text,/No member or CRM record was created/);assert.equal(p.blocks[0].type,'header');assert.equal(p.unfurl_links,false);assert.equal(p.unfurl_media,false);calls.push('slack');return {ok:true};}}};
  return {a,calls,state};
 };
 test('provider check uses fixed synthetic input, DB read, Sheet metadata, one private Slack message',async()=>{
@@ -161,4 +161,14 @@ test('failed and uncertain providers record bounded latency without storing payl
   assertDurations(state.stored.durationsMs,['database','groq','sheets','privateChannel','slack','email']);
   assert.doesNotMatch(JSON.stringify(state.stored),/SECRET_|fake_key|owner@example.invalid/);
  }finally{globalThis.fetch=originalFetch;}
+});
+
+test('integration check never posts to shared, mismatched or incomplete channel metadata',async()=>{
+ const valid={id:'CDUMMY',is_private:true,is_member:true,is_ext_shared:false,is_shared:false,is_org_shared:false,is_im:false,is_mpim:false,is_archived:false};
+ for(const invalid of [{...valid,id:'COTHER'},{...valid,is_org_shared:true},{...valid,is_shared:true},{...valid,is_ext_shared:undefined},{...valid,is_archived:true}]){
+  const {a,calls}=buildAgent();a.webClient.conversations.info=async()=>({ok:true,channel:invalid});
+  const result=await checkProduction(a,{SLACK_PRIVATE_CHANNEL_ID:'CDUMMY'});
+  assert.equal(result.privateChannel,'not_verified');assert.equal(result.slack,'failed');
+  assert(!calls.includes('slack'));
+ }
 });

@@ -17,5 +17,51 @@ export function getThresholds(env=process.env) {
 }
 export function isOperator(userId,channelId,env=process.env){return Boolean(env.SLACK_PRIVATE_CHANNEL_ID && channelId===env.SLACK_PRIVATE_CHANNEL_ID && parseIds(env.SLACK_OPERATOR_IDS).has(userId));}
 export function isAllowedDM(userId,env=process.env){return env.AUTO_DM_ENABLED==='true' && parseIds(env.SLACK_DM_OPT_IN_USER_IDS).has(userId);}
-export function dashboardAuth(env=process.env){return (req,res,next)=>{res.set('Cache-Control','no-store');const token=env.DASHBOARD_TOKEN;if(!token||token.length<32)return res.status(503).send('Dashboard access is not configured');const header=req.get('authorization')||'';let candidate='';if(header.startsWith('Bearer '))candidate=header.slice(7);else if(header.startsWith('Basic ')){const auth=Buffer.from(header.slice(6),'base64').toString('utf8');if(auth.startsWith('admin:'))candidate=auth.slice(6);}const digest=s=>createHash('sha256').update(s).digest();if(!timingSafeEqual(digest(candidate),digest(token))){res.set('WWW-Authenticate','Basic realm="Slack Agent Dashboard"');return res.status(401).send('Unauthorized');}return next();};}
+// Viewer enrollment is opt-in. Generate a separate 32-byte random base64url token.
+const digest=s=>createHash('sha256').update(s).digest();
+const equalSecret=(a,b)=>timingSafeEqual(digest(a),digest(b));
+function parseCredential(header){
+  if(typeof header!=='string'||header.length>4096)return null;
+  const bearer=/^Bearer ([^\s,]+)$/i.exec(header);
+  if(bearer)return {candidate:bearer[1],role:null};
+  const basic=/^Basic ([A-Za-z0-9+/]+={0,2})$/i.exec(header);
+  if(!basic)return null;
+  const decoded=Buffer.from(basic[1],'base64');
+  if(decoded.toString('base64')!==basic[1])return null;
+  const value=decoded.toString('utf8');
+  if(!Buffer.from(value,'utf8').equals(decoded))return null;
+  const match=/^(admin|viewer):([^\r\n]+)$/.exec(value);
+  if(!match)return null;
+  return {candidate:match[2],role:match[1]==='admin'?'owner':'viewer'};
+}
+export function dashboardAuth(env=process.env,{allowViewer=false}={}){
+  return (req,res,next)=>{
+    res.set('Cache-Control','no-store');
+    const ownerToken=env.DASHBOARD_TOKEN;
+    if(typeof ownerToken!=='string'||ownerToken.length<32)return res.status(503).send('Dashboard access is not configured');
+    const configuredViewer=env.DASHBOARD_VIEWER_TOKEN;
+    const viewerToken=typeof configuredViewer==='string'&&/^[A-Za-z0-9_-]{43,128}$/.test(configuredViewer)&&!equalSecret(configuredViewer,ownerToken)?configuredViewer:null;
+    const raw=Array.isArray(req.rawHeaders)?req.rawHeaders:null;
+    const duplicates=raw&&raw.filter((v,i)=>i%2===0&&v.toLowerCase()==='authorization').length>1;
+    const credential=duplicates?null:parseCredential(req.get('authorization'));
+    let role;
+    if(credential){
+      const ownerMatch=equalSecret(credential.candidate,ownerToken);
+      const viewerMatch=viewerToken!==null&&equalSecret(credential.candidate,viewerToken);
+      if(ownerMatch&&credential.role!=='viewer')role='owner';
+      else if(viewerMatch&&credential.role!=='owner')role='viewer';
+    }
+    if(!role){res.set('WWW-Authenticate','Basic realm="Slack Agent Dashboard"');return res.status(401).send('Unauthorized');}
+    if(role==='viewer'&&!allowViewer)return res.status(403).send('Forbidden');
+    req.dashboardRole=role;
+    return next();
+  };
+}
+// Basic credentials can be sent by browsers automatically. Keep the non-simple
+// explicit header gate and reject cross-origin browser requests even with it.
+export function dashboardMutationGuard(req,res,next){
+  const site=req.get('sec-fetch-site');
+  if(req.get('x-agent-check')!=='run'||(site!==undefined&&site!=='same-origin'))return res.sendStatus(403);
+  return next();
+}
 export function parseTrialUrl(raw){try{const url=new URL(raw);return url.protocol==='https:' && !url.username&&!url.password ? url.href : null;}catch{return null;}}

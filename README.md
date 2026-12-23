@@ -1,63 +1,61 @@
 # Slack AI Agent — Operations Studio
 
-**Secure community intelligence and operator-reviewed CRM.** A self-developed Node.js application that turns authorized Slack events and operator requests into structured AI recommendations, tracks review and CRM outcomes in PostgreSQL, and provides a private operations dashboard. Scores are suggestions for human review, not verified facts about people.
+**Secure community operations engineering prototype.** A Node.js project demonstrating controlled integration verification, source-quoted private Slack note lookup, durable PostgreSQL audit and queue contracts, and a protected operations dashboard. The public review/scoring experience is entirely fictional. Real-member analysis, CRM writes and member-directed automation are disabled in this release; the proposed per-subject consent registry is not shipped.
 
-[Public interactive demo](https://slack-ai-operations-demo.onrender.com/) · [Engineering checks](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions) · [Operations runbook](docs/operations-runbook.md) · [Verification evidence](docs/verification.md) · [Staging checklist](docs/staging-checklist.md)
+[Public interactive demo](https://slack-ai-operations-demo.onrender.com/) · [Engineering checks](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions) · [Operations runbook](docs/operations-runbook.md) · [Verification evidence](docs/verification.md) · [Staging checklist](docs/staging-checklist.md) · [Portfolio case study](docs/portfolio-case-study.md) · [Engineering execution plan](docs/engineering-execution-plan.md)
 
 ## Try it in 60 seconds
 
-Open the public demo, filter and sort the fictional member records, then run the eight Workflow Scenario Lab checks. The lab is a deterministic browser simulation, not a live provider test. The real deployment is separate: its dashboard is authenticated, uses real PostgreSQL data, and never shares personal data with portfolio visitors.
+Open the public demo, filter and sort the fictional member records, then run the eight Workflow Scenario Lab checks. The lab is a deterministic browser simulation, not a live provider test. The real deployment is separate and its dashboard is authenticated. Provider checks use fixed synthetic inputs and preserve real member records; no personal data is shared with portfolio visitors.
 
 ## Core capabilities
 
-- Slack Bolt Socket Mode, gated events and private `/analyze` commands for allowlisted operators.
-- LangChain + Groq GPT-OSS 120B, bounded inference, strict structured-output validation and no member name/email sent to the model.
-- PostgreSQL persistence, advisory locks, duplicate prevention, transaction-based migration and durable action claims. A synthetic-only [durable queue foundation](docs/durable-queue.md) provides idempotency, bounded leases and fencing; no live worker registered.
-- Authenticated responsive dashboard with live 30-second refresh, interactive filters, sorting, risk/CRM state, production QA evidence, and a separate latest provider-check panel and bounded read-only integration history.
+- Slack Bolt Socket Mode and private `/analyze ask` note lookup restricted to verified operators and the verified operations channel. Real-member analysis is not an enabled use case.
+- LangChain + Groq GPT-OSS 120B, bounded diagnostic inference using fictional inputs and structured-output validation. No real-member profile scoring.
+- PostgreSQL persistence, advisory locks, duplicate prevention, transaction-based migration and durable action claims. A synthetic-only [durable queue foundation](docs/durable-queue.md) provides idempotency, bounded leases and fencing; a bounded [synthetic worker lab](docs/synthetic-worker.md) runs only against a dedicated disposable loopback PostgreSQL database; no live worker registered.
+- Authenticated responsive operations dashboard with live 30-second refresh, aggregate/status reporting, production QA evidence, a separate latest provider-check panel and bounded read-only integration history. Owner integration operations and an opt-in aggregate-only viewer role are separated by [dashboard authorization](docs/dashboard-access.md). Member review filters and scoring examples belong to the public synthetic demo.
 - Accessible integration-check confirmation, state-specific result cards, structured Slack Block Kit reports, and responsive HTML/plain-text email notifications.
-- Operator-reviewed Google Sheets CRM, RAW values, explicit delivery tracking and uncertain-result reconciliation rather than blind retry.
-- Optional consent-gated DM, internal alerts, digests and reminders; automation defaults to off.
+- Fictional Google Sheets QA writes/readback in a dedicated synthetic tab; production CRM writes and review mutations are disabled. Explicit delivery tracking preserves uncertain status rather than blind retry.
+- [Real-member processing boundary](docs/member-data-boundary.md): profile-derived outreach, digests and reminders are disabled, including through legacy configuration paths. No real consent grant or registry activation is claimed.
 - A separate synthetic production QA tab and durable QA audit claims that do not modify real member or CRM records.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  S[Slack Socket Mode] --> G{Operator / consent gate}
-  G -->|Authorized| Q[Bounded queue]
+  S[Verified operator Slack question] --> G{Operator and channel gate}
+  G -->|Authorized| R[Bounded tagged-note retrieval]
   G -->|Denied| X[No action]
-  Q --> A[Groq structured output]
-  A --> V{Validate schema}
-  V -->|Valid| P[(PostgreSQL)]
-  V -->|Invalid| X
-  P --> D[Private dashboard]
-  P --> H[Private operator review]
-  H --> C{Atomic CRM claim}
-  C --> W[Google Sheets RAW write]
-  C --> U[Manual reconciliation if uncertain]
+  R --> E[Exact source quote or abstention]
+  T[Explicit synthetic provider check] --> C{Durable claim and budget}
+  C --> A[Bounded diagnostic providers]
+  A --> P[(PostgreSQL status-only audit)]
+  P --> D[Protected dashboard]
+  P --> U[Manual reconciliation if uncertain]
+  J[Synthetic queue contract] --> P
   F[Fictional fixtures] --> M[Public static demo]
-  T[One-time production QA] --> P
-  T --> W
+  N[Real member workflow] --> X
 ```
 
 ## Verification and rollout status
 
 | Capability | Evidence |
 | --- | --- |
-| Automated regression tests | 161 local regression tests passed (101 deterministic safety fixtures; not a model-accuracy benchmark); CI gates and isolated PostgreSQL integration are tracked in GitHub Actions |
+| Latest security-first candidate (local) | 171 regression tests passed, deterministic demo build, checksum-verified tracked secret scan and npm audit with zero reported vulnerabilities; final remote gate tracked in [PR #10](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/10). |
+| Automated regression tests (PR #9 baseline) | 161 local regression tests passed (101 deterministic safety fixtures; not a model-accuracy benchmark); CI gates and isolated PostgreSQL integration are tracked in GitHub Actions |
 | PostgreSQL integration | Real disposable PostgreSQL migrations, concurrency and durable claims |
 | Production database | Verified backup snapshot, additive six-column migration, original rows preserved |
 | Live Groq, PostgreSQL, Slack | Real model inference, secure database read, verified owner DM in Slack history |
 | Google Sheets | Real metadata read plus dedicated synthetic tab write/readback passed |
 | Operations channel | Verified private workspace channel and actual QA message delivery |
-| Manual production mode | Running after validated private channel and database migration; automation off |
+| Production boundary | Verified controlled integration and private note lookup; real-member workflows disabled in this release |
 | Email | Live owner-only integration-check email received on 23 December 2026, 05:19 UTC and post-release 05:30 UTC; SPF, DKIM and DMARC passed |
 
-A 23 December 2026, 05:30 UTC controlled post-PR #6 production check verified PostgreSQL, Groq, Google Sheets read, Slack owner DM and transactional email delivery. No real member or CRM record was created or modified. The live QA evidence is privately visible in the operations dashboard. A passing simulated test does not prove provider delivery. Never publish private production data or claim an unverified result.
+Controlled provider checks verified PostgreSQL, Groq synthetic inference, Sheets metadata, Slack owner notification and transactional email delivery. On 23 December 2026 at 12:52 IST, the PR #9 diagnostic recorded 1.72 s total elapsed and a separately verified Gmail receipt. This is a single observation, not a production p95 or uptime benchmark. No real member or production CRM record was created or modified by the check. A passing simulated test does not prove provider delivery; API acceptance is not inbox receipt. Never publish private production data or claim an unverified result. See [portfolio evidence](docs/portfolio-case-study.md).
 
 ## Run locally
 
-Node.js 24 is the tested runtime. Use the committed lockfile.
+Node.js 24 is the tested runtime. Use the committed lockfile. A [pinned non-root container and CI security gates](docs/container-ci.md) are provided; the existing production Render service remains Node-based.
 
 ```bash
 npm ci
@@ -69,28 +67,28 @@ Visit `http://127.0.0.1:3000/demo`. `npm run build:demo` generates the public st
 
 ## Configure and operate
 
-Start from [.env.example](.env.example). Put actual keys in the hosting secret configuration, never a committed file, screenshot or chat. Hosted PostgreSQL requires verified TLS. Dashboard access requires a random 32+ character token. Slack operations require a private non-external-shared channel, bot membership and a verified operator allowlist.
+Start from [.env.example](.env.example). Put actual keys in the hosting secret configuration, never a committed file, screenshot or chat. Hosted PostgreSQL requires verified TLS. Existing owner access requires a random 32+ character token; the optional viewer credential is distinct and disabled unless configured. See [role boundaries](docs/dashboard-access.md). Slack operations require a private non-external-shared channel, bot membership and a verified operator allowlist.
 
 - `GET /health`: process liveness; `GET /ready`: bounded DB readiness.
 - Authenticated `GET /status`: aggregate metrics and mode; `GET /dashboard`: private reporting.
-- Authenticated `POST /ops/self-test` with `X-Agent-Check: run`: fixed provider check, five-minute cooldown, no member/CRM records created. Optional owner email needs a verified sender and Resend API key.
+- Authenticated `POST /ops/self-test` with `X-Agent-Check: run`: fixed provider check, five-minute cooldown and rolling 24-hour check cap, no member/CRM records created. Optional owner email needs a verified sender and Resend API key.
 - `PRODUCTION_QA_RUN_ID`: explicit one-time operator-configured QA run, atomically claimed in PostgreSQL; creates a separate fictional sheet tab if absent, verifies exact readback, and posts one labeled private Slack QA message. Replays do not resend; never overwrite an existing test tab with unexpected contents.
 
-See [operations runbook](docs/operations-runbook.md) for configuration, safe rollout, credential handling, backup and rollback. Do not enable autonomous member actions or bulk outreach without appropriate consent and per-feature verification.
+See [operations runbook](docs/operations-runbook.md) for configuration, safe rollout, credential handling, backup and rollback. Real-member workflows and profile-based marketing remain disabled; consent does not override [Slack platform policy](https://docs.slack.dev/developer-policy/). Any future legitimate real-data workflow needs a separately approved policy, deterministic enforcement, provider authorization and independent testing.
 
 ## Roadmap
 
 [Local synthetic performance baseline](docs/performance-baseline.md) measures renderer-only latency, not production response time.
-See [proposed consent and data governance](docs/data-governance.md) and the [Slack scope diagnostic](docs/slack-scope-check.md). Governance is pending approval and implementation; the diagnostic does not enable history access.
+See [proposed consent and data governance](docs/data-governance.md), the [Slack scope diagnostic](docs/slack-scope-check.md) and [engineering execution plan](docs/engineering-execution-plan.md). Governance and real consent enforcement remain pending; the diagnostic does not enable history access.
 
 Read the [zero-cost engineering roadmap](docs/roadmap.md) for staged architecture, measurable release gates, safety constraints and provider limits.
 
-- Consent, retention and deletion governance plus operator reconciliation UI.
-- Controlled live verification of optional, source-quoted private operational note retrieval.
-- Durable observability, provider latencies and AI usage limits.
-- Continuous provider monitoring and containerized deployment workflow.
+- Consent policy approval and deterministic enforcement for a legitimate permitted operational purpose; no profile-based marketing.
+- Future identity-based sign-in, per-user revocation and tenant isolation; the current shared-secret owner/viewer roles and synthetic worker lab are intentionally bounded.
+- Approved knowledge retrieval and deterministic evaluations, durable budget/telemetry controls.
+- Isolated backup restore drill, container OS security scanning and future production delivery migration; OAuth only after platform and privacy review.
 
-Developed by **Vijay Kumar** · [GitHub](https://github.com/Vijay07012006)
+Project by **Vijay Kumar** · [GitHub](https://github.com/Vijay07012006) · AI-assisted engineering improvements reviewed through code, tests and documented evidence. Repository license text is not verified; package metadata alone does not establish a complete license grant.
 
 ### Private operational note lookup (optional, default off in configuration)
 Use `/analyze ask ...` to retrieve bounded, tagged operational notes from the verified private operations channel. Returns exact source-quoted evidence, not AI-generated claims; no profile analysis, external model calls or records are written. Controlled live positive and unsupported-query tests passed on 23 Dec 2026; production remains limited to the verified operator and private operations channel. [Setup, scopes, safety and verification](docs/operations-qa.md).

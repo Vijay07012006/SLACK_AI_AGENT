@@ -18,11 +18,11 @@ Last synthetic production QA verified on **23 December 2026 at 10:10 IST**. An o
 | Production email | Owner-only integration-check message received at 05:19:20 UTC; SPF, DKIM and DMARC passed | Actual mailbox receipt confirmed |
 | Slack owner DM | Matching integration-check message observed in Slack history at 05:19:20 UTC | Actual delivery confirmed |
 | Owner-only provider check | PostgreSQL, Groq, Sheets metadata read, Slack DM and transactional email | All five passed; no member or CRM record written |
-| Member workflows | Manual operator mode enabled; automated actions disabled | Actual member-targeted test and CRM live record reconciliation not verified |
+| Historical manual-member mode (superseded) | Earlier release exposed manual operator commands | No live member-targeted test or real CRM reconciliation was verified; current release denies real-member paths unconditionally |
 
 [CI run](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51248839674) · [Release PR](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/4)
 
-The dashboard displays real operational evidence under authentication. The portfolio demo is fictional. Do not confuse a successful synthetic contract check with authorization to contact real members or modify customer CRM data.
+The dashboard displays aggregate/status operational evidence under authentication and no individual member fields. The portfolio demo is fictional. Do not confuse a successful synthetic contract check with authorization to contact real members or modify customer CRM data.
 
 ## Durable provider check and private lookup boundary
 
@@ -73,3 +73,13 @@ These two successful command results and the private history scope are owner-con
 **Availability boundary:** [Render Free](https://render.com/docs/free) may suspend an idle web service. Wake the protected dashboard on demand, wait for the service to become ready, then invoke a question once. If a Slack command timed out, check the live service before manually retrying; do not claim it succeeded or automatically duplicate it. Slack requires prompt acknowledgment ([Bolt docs](https://docs.slack.dev/tools/bolt-js/concepts/acknowledge/)); the free deployment cannot guarantee background processing, always-on uptime or that deadline during a cold start. No artificial keepalive traffic is part of this design.
 
 See [private lookup controls](operations-qa.md) and [local synthetic renderer timing](performance-baseline.md).
+
+## PR #9 historical provider and queue baseline
+
+[PR #9](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/9) and [Engineering verification CI](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51271890268) are historical evidence for the durable synthetic queue foundation, app-level per-day provider-check cap and provider elapsed-time recording. The 12:52 IST owner check recorded 1.72 s elapsed, including PostgreSQL 16 ms, Groq 413 ms, Sheets metadata 959 ms, private channel verification 51 ms, Slack message API 88 ms, email API acceptance 78 ms; matching Gmail receipt was separately verified. This is one diagnostic sample, not a performance percentile or end-to-end mailbox latency. No real member or CRM data was changed by the diagnostic. See [case study](portfolio-case-study.md).
+
+## Current release security boundary (separate verification target)
+
+The current code denies real-member profile collection, member analysis, CRM/ignore review mutations, profile-based outreach, digests and follow-ups unconditionally. Historical manual commands or old environment flags cannot activate them. The owner dashboard reads retained-record aggregates and operations evidence only; an absent or invalid separate viewer credential disables viewer access, and configured viewer access is aggregate-only. See [dashboard role boundary](dashboard-access.md) and [member-data boundary](member-data-boundary.md). Neither role is a subject consent mechanism. The proposed [consent registry and governance](data-governance.md) remain future work; no real consent enrollment or activation is shipped.
+
+The [synthetic worker laboratory](synthetic-worker.md) is an explicit local disposable-database CLI for the one fictional computation type, not a live worker, production scheduler or external action executor. Candidate fixture tests check default denial, aggregate-only authorization, bounded local execution and isolation. Report final integrated regression counts, disposable PostgreSQL/CI results and separately approved live deployment/receipt evidence only after those gates finish; PR #9 evidence does not prove a new release.

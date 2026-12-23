@@ -57,6 +57,6 @@ test('actual registered /analyze handler uses ephemeral response; disabled and u
   process.env.OPERATIONS_QA_ENABLED='true';await invoke('ask database backup','UOTHER');assert.deepEqual(calls.calls,[]);assert.match(out.at(-1).text,/Not authorized/);
   await invoke('ask database backup');assert.equal(out.at(-1).response_type,'ephemeral');assert.match(out.at(-1).text,/operational notes/);assert.deepEqual(calls.calls.map(x=>x[0]),['info','history','permalink']);
   await invoke('ask database backup');assert.match(out.at(-1).text,/cooldown/);assert.equal(calls.calls.length,3);
-  await invoke('UQA123');assert.match(out.at(-1).text,/Read-only production rollout/);assert.equal(calls.calls.length,3);
+  await invoke('UQA123');assert.match(out.at(-1).text,/verified purpose-specific consent/);assert.equal(calls.calls.length,3);
  }finally{for(const [k,v] of Object.entries(old)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
 });

@@ -1,0 +1,14 @@
+# Deny all build-context files unless explicitly required by the runtime.
+**
+!package.json
+!package-lock.json
+!index.js
+!db.js
+!src/
+!src/services/
+!src/services/*.js
+!src/dashboard/
+!src/dashboard/*.js
+!src/dashboard/assets/
+!src/dashboard/assets/*.js
+!src/dashboard/assets/*.css

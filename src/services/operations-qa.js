@@ -1,3 +1,4 @@
+import { isVerifiedPrivateChannel } from './private-channel.js';
 import { randomInt } from 'node:crypto';
 const TITLE='Agent QA (Synthetic)';
 const VALUES=[['Classification','Purpose','Record','Outcome'],['SYNTHETIC TEST','CRM provider contract','qa-fixture-v1','not a real member']];
@@ -28,7 +29,7 @@ export async function runOperationsQA(agent,runId,env=process.env){
  }
  try{
   const check=await agent.webClient.conversations.info({channel:env.SLACK_PRIVATE_CHANNEL_ID});
-  if(check?.ok===true&&check.channel?.is_private===true&&check.channel?.is_member===true&&check.channel?.is_ext_shared!==true){
+  if(isVerifiedPrivateChannel(check,env.SLACK_PRIVATE_CHANNEL_ID)){
    const sent=await agent.webClient.chat.postMessage({channel:env.SLACK_PRIVATE_CHANNEL_ID,text:`[PRODUCTION QA — SYNTHETIC] Database audit write: passed | Groq: ${ai} | CRM test tab: ${crm}. No member data or production CRM row was modified.`,unfurl_links:false,unfurl_media:false});
    slack=sent?.ok===true?'passed':'uncertain';
   }
