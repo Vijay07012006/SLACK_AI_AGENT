@@ -316,6 +316,28 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
   const broad=await searchWorkspace(agent,scopeA,'workspace status',env);assert.equal(broad.results.length,3);
   assert.ok(searchReviewedDocs('workflow lease recovery').results.every(x=>x.kind==='public-reviewed'&&x.source.includes('github.com/')));
  }
+ // Fixed evaluation summaries: durable cooldown, isolated history and no raw inputs.
+ {
+  const {createEvaluationStore}=await import('../src/services/evaluation-history.js');
+  const store=createEvaluationStore(p),a='a'.repeat(64),b='b'.repeat(64);
+  const results=await Promise.all(Array.from({length:6},()=>store.record(a)));
+  assert.equal(results.filter(r=>r.status==='recorded').length,1);
+  assert.equal(results.filter(r=>r.status==='cooldown').length,5);
+  assert.equal((await store.list(a)).length,1);assert.deepEqual(await store.list(b),[]);
+  const other=await store.record(b);assert.equal(other.status,'recorded');
+  const history=await store.list(a);assert.deepEqual(history[0].categories.map(x=>x.passed),[11,5,8,5,10]);
+  assert.doesNotMatch(JSON.stringify(history),/register a second passkey|fictional-a/);
+  const role='evaluation_lab_'+randomUUID().replaceAll('-',''),c=await p.connect();
+  try{
+   await c.query('CREATE ROLE '+role+' NOLOGIN NOSUPERUSER NOBYPASSRLS');
+   await c.query('GRANT USAGE ON SCHEMA public TO '+role);await c.query('GRANT SELECT ON public.workspace_evaluations TO '+role);
+   await c.query('SET ROLE '+role);assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_evaluations')).rows[0].n,0);
+   await c.query('BEGIN');await c.query("SELECT set_config('slack_agent.evaluation_namespace',$1,true)",[a]);
+   assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_evaluations')).rows[0].n,1);
+   assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_evaluations WHERE namespace=$1',[b])).rows[0].n,0);
+   await c.query('COMMIT');
+  }finally{await c.query('ROLLBACK').catch(()=>{});await c.query('RESET ROLE').catch(()=>{});await c.query('REVOKE ALL ON public.workspace_evaluations FROM '+role).catch(()=>{});await c.query('REVOKE USAGE ON SCHEMA public FROM '+role).catch(()=>{});await c.query('DROP ROLE IF EXISTS '+role).catch(()=>{});c.release();}
+ }
  // Dedicated display-preference namespace and ordinary-role RLS proof.
  {
   const {createWorkspacePreferenceStore,verifiedWorkspaceNamespace}=await import('../src/services/workspace-preferences.js');
