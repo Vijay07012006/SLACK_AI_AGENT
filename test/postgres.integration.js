@@ -107,6 +107,37 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  assert.match(ownerSession,/^[A-Za-z0-9_-]{43}$/);assert.notEqual(ownerSession,viewerSession);
  assert.equal(await sessions.resolve(ownerSession,env),'owner');
  assert.equal(await sessions.resolve(viewerSession,env),'viewer');
+ // Additive passkey challenge/budget/owner session binding, no crypto mock
+ // enrollment. Actual virtual authenticator verified separately in browser.
+ {
+  const {createDashboardPasskeyStore,passkeyConfiguration}=await import('../src/services/dashboard-passkeys.js');
+  const passkeys=createDashboardPasskeyStore(p),cfg=passkeyConfiguration({...env,DASHBOARD_ORIGIN:'https://owner.example.invalid'});
+  assert.equal(await passkeys.count(cfg),0);
+  assert.equal(await passkeys.registrationOptions(cfg,viewerSession),null);
+  const registration=await passkeys.registrationOptions(cfg,ownerSession);assert.ok(registration);
+  assert.equal(registration.options.authenticatorSelection.userVerification,'required');assert.equal(registration.options.authenticatorSelection.residentKey,'required');
+  assert.equal(await passkeys.consume('register',cfg,viewerSession,registration.raw),null);
+  assert.equal(await passkeys.consume('login',cfg,ownerSession,registration.raw),null);
+  const claims=await Promise.all(Array.from({length:8},()=>passkeys.consume('register',cfg,ownerSession,registration.raw)));
+  assert.equal(claims.filter(Boolean).length,1);
+  assert.equal(await passkeys.register(cfg,ownerSession,claims.find(Boolean),{response:{clientDataJSON:'invalid'}}),false);
+  const login=await passkeys.authenticationOptions(cfg,null);assert.ok(login);assert.equal(login.options.userVerification,'required');
+  assert.ok(!login.options.allowCredentials||!login.options.allowCredentials.length);
+  assert.equal(await passkeys.consume('login',cfg,ownerSession,login.raw),null);
+  const other=passkeyConfiguration({...env,DASHBOARD_ORIGIN:'https://other.example.invalid'});
+  assert.equal(await passkeys.consume('login',other,null,login.raw),null);
+  const rotated=passkeyConfiguration({...env,DASHBOARD_TOKEN:'c'.repeat(43),DASHBOARD_ORIGIN:'https://owner.example.invalid'});
+  assert.equal(await passkeys.consume('login',rotated,null,login.raw),null);
+  assert.ok(await passkeys.consume('login',cfg,null,login.raw));assert.equal(await passkeys.consume('login',cfg,null,login.raw),null);
+  const expiring=await passkeys.authenticationOptions(cfg,null);assert.ok(expiring);
+  await p.query("UPDATE dashboard_passkey_challenges SET expires_at=clock_timestamp()-INTERVAL '1 second'");
+  assert.equal(await passkeys.consume('login',cfg,null,expiring.raw),null);
+  const limits=await Promise.all(Array.from({length:15},()=>passkeys.reserve('login')));assert.equal(limits.filter(Boolean).length,12);
+  assert.equal(await sessions.resolve(ownerSession,env),'owner');assert.equal(await sessions.resolve(viewerSession,env),'viewer');
+  assert.deepEqual(await passkeys.revokeAll(cfg,ownerSession),{currentRevoked:false});
+  assert.equal(await sessions.resolve(ownerSession,env),'owner');assert.equal(await sessions.resolve(viewerSession,env),'viewer');
+ }
+
  const persisted=JSON.stringify((await p.query('SELECT * FROM dashboard_sessions')).rows);
  for(const secret of [ownerSession,viewerSession,env.DASHBOARD_TOKEN,env.DASHBOARD_VIEWER_TOKEN])assert(!persisted.includes(secret));
  assert.equal(await sessions.resolve(ownerSession,{...env,DASHBOARD_TOKEN:'c'.repeat(43)}),null);

@@ -1,0 +1,7 @@
+export function renderPasskeyPanel(){
+ return `<section class="panel passkey-panel" id="passkey-security" aria-labelledby="passkey-title"><div class="panel-head"><div><p class="eyebrow">OWNER · AUTHENTICATION</p><h2 id="passkey-title">Owner passkeys</h2><p class="muted">Optional device-based sign-in. Existing token recovery and viewer access are unchanged. This is not enforced multi-factor authentication.</p></div><span class="tag">Owner only</span></div>
+ <p id="passkey-count" class="passkey-count" role="status" aria-live="polite">Checking enrollment status…</p>
+ <div class="passkey-controls"><div class="login-field"><label for="passkey-token">Verify your existing owner dashboard token</label><input id="passkey-token" type="password" autocomplete="current-password" maxlength="4096" aria-describedby="passkey-proof-help"><small id="passkey-proof-help">Enter privately for each enrollment or revoke-all action. It is never saved by this application.</small></div><button type="button" id="passkey-enroll" class="check-primary" disabled>Enroll a passkey</button><button type="button" id="passkey-revoke" class="reset" disabled>Revoke all passkeys</button></div>
+ <p id="passkey-status" role="status" aria-live="polite">Use only a trusted device. Your browser or authenticator requires user verification.</p>
+ <p class="muted">Revoke-all ends passkey-backed sessions, not token-created sessions. Your token remains the recovery route. After owner token rotation, enroll new passkeys; never reuse an old token.</p></section>`;
+}

@@ -4,7 +4,7 @@ import {loginHeaders, renderLoginPage} from '../dashboard/login.js';
 export const SESSION_COOKIE='__Host-slack-agent-session';
 const SESSION_AGE=604800;
 const validSession=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{43}$/.test(value)&&Buffer.from(value,"base64url").length===32&&Buffer.from(value,"base64url").toString("base64url")===value;
-function privateHeaders(res){res.set('Cache-Control','no-store');res.set('Pragma','no-cache');res.set('X-Content-Type-Options','nosniff');res.set('Referrer-Policy','no-referrer');res.set('X-Frame-Options','DENY');res.set('Strict-Transport-Security','max-age=31536000');return res;}
+export function privateHeaders(res){res.set('Cache-Control','no-store');res.set('Pragma','no-cache');res.set('X-Content-Type-Options','nosniff');res.set('Referrer-Policy','no-referrer');res.set('X-Frame-Options','DENY');res.set('Strict-Transport-Security','max-age=31536000');return res;}
 
 export function dashboardOrigin(env=process.env){
   const raw=env.DASHBOARD_ORIGIN??env.RENDER_EXTERNAL_URL;
@@ -14,7 +14,7 @@ export function dashboardOrigin(env=process.env){
     return u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash&&u.pathname==='/'&&(raw===u.origin||raw===u.origin+'/')?u.origin:null;
   }catch{return null;}
 }
-function readSessionCookie(req){
+export function readSessionCookie(req){
   const raw=req.get('cookie');
   if(raw===undefined)return {value:null};
   if(hasDuplicateHeader(req,'cookie')||typeof raw!=='string'||raw.length>8192)return {invalid:true};
@@ -27,8 +27,8 @@ function readSessionCookie(req){
   }
   return {value};
 }
-function writeCookie(res,value){
-  res.set('Set-Cookie',SESSION_COOKIE+'='+value+'; Path=/; Max-Age='+(value?SESSION_AGE:0)+'; HttpOnly; Secure; SameSite=Strict');
+export function writeCookie(res,value){
+  res.append('Set-Cookie',SESSION_COOKIE+'='+value+'; Path=/; Max-Age='+(value?SESSION_AGE:0)+'; HttpOnly; Secure; SameSite=Strict');
 }
 function isNavigation(req){
   const accept=req.get('accept')??'';
@@ -36,7 +36,7 @@ function isNavigation(req){
 }
 // Node fetch also adds Sec-Fetch-Mode: cors; by itself that is not a browser credential signal.
 function browserRequest(req){return isNavigation(req)||req.get('sec-fetch-site')!==undefined||req.get('sec-fetch-dest')==='document';}
-function exactOrigin(req,env){
+export function exactOrigin(req,env){
   const expected=dashboardOrigin(env),site=req.get('sec-fetch-site');
   return expected!==null&&!hasDuplicateHeader(req,'origin')&&req.get('origin')===expected&&(site===undefined||site==='same-origin');
 }
@@ -44,7 +44,7 @@ function unauthenticated(req,res){
   if(isNavigation(req))return res.redirect(303,'/login');
   return res.status(401).send('Unauthorized');
 }
-function authAmbiguous(req,session){
+export function authAmbiguous(req,session){
   const header=req.get('authorization');
   if(header===undefined)return false;
   if(hasDuplicateHeader(req,'authorization')||!parseCredential(header))return true;
@@ -73,11 +73,11 @@ export function sessionDashboardAuth(store,env=process.env,{allowViewer=false}={
     return legacy(req,res,next);
   };
 }
-function loginPage(res,status,error){return loginHeaders(privateHeaders(res)).status(status).send(renderLoginPage({error}));}
-export function registerDashboardSessionRoutes(app,store,formParser,env=process.env){
+function loginPage(res,status,error,passkeyEnabled=false){return loginHeaders(privateHeaders(res),{passkeyEnabled}).status(status).send(renderLoginPage({error,passkeyEnabled}));}
+export function registerDashboardSessionRoutes(app,store,formParser,env=process.env,{passkeysAvailable=()=>false}={}){
   app.get('/login',(_req,res)=>{
     if(!dashboardOrigin(env)||!dashboardCredentials(env).owner)return loginPage(res,503,'unavailable');
-    return loginPage(res,200);
+    return loginPage(res,200,undefined,passkeysAvailable()===true);
   });
   app.post('/login',(req,res,next)=>{
     privateHeaders(res);

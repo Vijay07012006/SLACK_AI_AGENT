@@ -7,8 +7,8 @@ const messages = Object.freeze({
   expired: 'Your session has expired. Sign in again to continue.'
 });
 
-export function loginHeaders(res) {
-  res.set('Content-Security-Policy',"default-src 'none'; style-src 'self'; script-src 'none'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+export function loginHeaders(res,{passkeyEnabled=false}={}) {
+  res.set('Content-Security-Policy',"default-src 'none'; style-src 'self'; script-src "+(passkeyEnabled?"'self'":"'none'")+"; connect-src "+(passkeyEnabled?"'self'":"'none'")+"; img-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   res.set('Cache-Control','no-store');
   res.set('Pragma','no-cache');
   res.set('X-Content-Type-Options','nosniff');
@@ -21,7 +21,7 @@ export function loginHeaders(res) {
   return res;
 }
 
-export function renderLoginPage({error}={}) {
+export function renderLoginPage({error,passkeyEnabled=false}={}) {
   const message = typeof error === 'string' && Object.hasOwn(messages,error) ? messages[error] : '';
   return `<!doctype html>
 <html lang="en">
@@ -30,6 +30,7 @@ export function renderLoginPage({error}={}) {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sign in | Slack AI Agent</title>
 <link rel="stylesheet" href="/dashboard-assets/dashboard.css">
+${passkeyEnabled?'<script src="/dashboard-assets/passkeys.js" defer></script>':''}
 </head>
 <body class="login-page">
 <a class="skip-link" href="#login-main">Skip to sign in</a>
@@ -60,6 +61,7 @@ export function renderLoginPage({error}={}) {
       <div class="login-field"><label for="login-password">Dashboard credential</label><input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="4096" required aria-describedby="login-password-help"><small id="login-password-help">Enter your existing dashboard token.</small></div>
       <button class="login-submit" type="submit">Sign in <span aria-hidden="true">→</span></button>
     </form>
+    ${passkeyEnabled?'<div class="passkey-login"><p class="muted">Optional owner passkey sign-in</p><button type="button" class="reset" id="passkey-login" disabled>Sign in with passkey</button><p role="status" aria-live="polite" id="passkey-login-status">Use your previously enrolled device passkey; token recovery and viewer sign-in remain available.</p></div>':''}
     <p class="login-existing">Already signed in? <a href="/dashboard">Open dashboard</a>.</p>
     <div class="login-note"><strong>Keep your credential private.</strong><p>Your browser can offer to save it in its password manager. Sign out when using a shared device.</p></div>
   </div>

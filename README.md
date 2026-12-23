@@ -134,3 +134,7 @@ A separate explicit owner execution confirmation creates one durable, lease-fenc
 ### Phase 3: Observability & Incident Center (candidate)
 
 Owner-only bounded process-local 15/60-minute activity, latency and outcome summaries, plus actual historical diagnostic elapsed-time evidence and fixed manual incident review. No request content, member identifiers, exporter, new query/storage, provider probe or paid service. [Metric definitions and verification](docs/observability-incident-center.md).
+
+### Phase 4: optional owner passkeys (candidate)
+
+Native WebAuthn owner passkey enrollment requires a verified owner browser session and fresh token proof. Sign in with user-verified device passkey, or use the unchanged owner token recovery and separate viewer login. Explicit revoke-all ends passkey-backed sessions only; optional passkeys are not mandatory MFA. [Enrollment, threat model, recovery and migration](docs/owner-passkeys.md).
