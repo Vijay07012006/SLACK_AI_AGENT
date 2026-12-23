@@ -56,9 +56,29 @@ jobs:
         env:
           SLACK_AGENT_TEST_DATABASE_URI: postgresql://pgtest:ci-local-test-only@127.0.0.1:55447/slack_agent_test_ci
       - name: Verify synthetic resumable worker in isolated PostgreSQL
-        run: node --test test/synthetic-worker.integration.js
+        # The lab verifies the server's literal loopback address. A host
+        # published port DNATs to the service IP; share the disposable service
+        # network namespace so the connection is genuinely to 127.0.0.1:5432.
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$POSTGRES_CONTAINER_ID" =~ ^[0-9a-f]{64}$ ]]
+          test "$(docker inspect --format '{{.State.Running}}' "$POSTGRES_CONTAINER_ID")" = true
+          docker run --rm --network "container:$POSTGRES_CONTAINER_ID" \
+            --user "$(id -u):$(id -g)" --read-only --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/package.json,target=/app/package.json,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/node_modules,target=/app/node_modules,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/src,target=/app/src,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/scripts,target=/app/scripts,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/test,target=/app/test,readonly" \
+            --workdir /app --env SLACK_AGENT_WORKER_TEST_DATABASE_URI \
+            node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 \
+            node --test test/synthetic-worker.integration.js
         env:
-          SLACK_AGENT_WORKER_TEST_DATABASE_URI: postgresql://pgtest:ci-local-test-only@127.0.0.1:55447/slack_agent_test_worker_ci
+          POSTGRES_CONTAINER_ID: ${{ job.services.postgres.id }}
+          SLACK_AGENT_WORKER_TEST_DATABASE_URI: postgresql://pgtest:ci-local-test-only@127.0.0.1:5432/slack_agent_test_worker_ci
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 5

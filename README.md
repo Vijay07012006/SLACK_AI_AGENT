@@ -41,6 +41,7 @@ flowchart LR
 
 | Capability | Evidence |
 | --- | --- |
+| Latest security-first candidate (local) | 171 regression tests passed, deterministic demo build, checksum-verified tracked secret scan and npm audit with zero reported vulnerabilities; final remote gate tracked in [PR #10](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/10). |
 | Automated regression tests (PR #9 baseline) | 161 local regression tests passed (101 deterministic safety fixtures; not a model-accuracy benchmark); CI gates and isolated PostgreSQL integration are tracked in GitHub Actions |
 | PostgreSQL integration | Real disposable PostgreSQL migrations, concurrency and durable claims |
 | Production database | Verified backup snapshot, additive six-column migration, original rows preserved |
