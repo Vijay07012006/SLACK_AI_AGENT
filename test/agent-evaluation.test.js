@@ -6,9 +6,9 @@ import {registerEvaluationRoutes} from '../src/services/evaluation-history.js';
 import {verifiedWorkspaceNamespace} from '../src/services/workspace-preferences.js';
 import {renderDashboard,demoDashboardView,renderViewerDashboard} from '../src/dashboard/render.js';
 test('fixed independent offline contract suite reproducible, all labeled scenarios passed',()=>{
- const a=evaluateAgent(),b=evaluateAgent();assert.deepEqual(a,b);assert.equal(a.datasetHash,DATASET_HASH);
- assert.deepEqual(CATEGORY_TOTALS,[11,5,8,5,10]);assert.equal(a.cases.length,39);assert.equal(new Set(a.cases.map(x=>x.id)).size,39);
- assert.deepEqual(a.cases.filter(c=>!c.passed),[]);assert.equal(a.categories.reduce((sum,c)=>sum+c.passed,0),39);
+ const a=evaluateAgent(),b=evaluateAgent();assert.deepEqual(a,b);assert.equal(a.datasetHash,DATASET_HASH);assert.equal(a.version,'contracts.v2');
+ assert.deepEqual(CATEGORY_TOTALS,[17,7,8,5,10]);assert.equal(a.cases.length,47);assert.equal(new Set(a.cases.map(x=>x.id)).size,47);
+ assert.deepEqual(a.cases.filter(c=>!c.passed),[]);assert.equal(a.categories.reduce((sum,c)=>sum+c.passed,0),47);
  assert.ok(a.cases.every(c=>Object.keys(c).length===3));
 });
 test('owner evaluation route denies unauthorized, wrong origin and arbitrary input; derives scope',async()=>{

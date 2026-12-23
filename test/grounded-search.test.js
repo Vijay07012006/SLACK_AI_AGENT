@@ -14,7 +14,7 @@ const fixture=()=>{
  return {env,info,scope};
 };
 test('reviewed catalog is pinned, bounded and exactly matches selected public source lines',()=>{
- assert.equal(CATALOG_REVISION,'5c3b780474f121bfaf6a70da68f0b7c5a83b8d3c');assert.equal(catalog.sources.length,11);assert.equal(PUBLIC_KNOWLEDGE.length,80);
+ assert.equal(CATALOG_REVISION,'2a2d830cf36e0cdd03fa087e68186c198c64dabd');assert.equal(catalog.sources.length,17);assert.equal(PUBLIC_KNOWLEDGE.length,114);
  for(const source of catalog.sources){
   const text=readFileSync(new URL('../'+source.path,import.meta.url),'utf8');
   assert.equal(createHash('sha256').update(text).digest('hex'),source.sha256);

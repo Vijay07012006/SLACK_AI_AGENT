@@ -1,5 +1,5 @@
 {
-  "revision": "5c3b780474f121bfaf6a70da68f0b7c5a83b8d3c",
+  "revision": "2a2d830cf36e0cdd03fa087e68186c198c64dabd",
   "sources": [
     {
       "path": "docs/durable-workflows.md",
@@ -44,6 +44,30 @@
     {
       "path": "docs/workspace-preferences.md",
       "sha256": "b56c1eed250d5bc01f612d418ad0b49e8b1370b6732a3bdc3616850cec3886dd"
+    },
+    {
+      "path": "docs/agent-evaluation.md",
+      "sha256": "ceab2067509bb29fb755912303f6f962977a9c4b42243af7bf7ca9aa69531162"
+    },
+    {
+      "path": "docs/durable-incident-management.md",
+      "sha256": "587930255edb6ec027e8aeeae5f4ab11c387d4cce212251f30b5b50ea3a18812"
+    },
+    {
+      "path": "docs/persistent-observability.md",
+      "sha256": "f718b65cd1bd5519c2d897184c89c622ec5e0397ec2591cbce29bf35a2177abd"
+    },
+    {
+      "path": "docs/connector-catalog.md",
+      "sha256": "54381198c189c0b4586cbff0b65773783c79e01bd039b0128306ac9ce291ca48"
+    },
+    {
+      "path": "docs/slack-oauth-readiness.md",
+      "sha256": "e3fe4b0bbcde40576c43c505c21330f6b985cbf755c5a424a8dea2f109c65c5f"
+    },
+    {
+      "path": "docs/grounded-project-search.md",
+      "sha256": "439d0eb88cd559f474f03bdd1abc62ee588a414a5aa9f4a4dc2333801fd3e1c1"
     }
   ],
   "passages": [
@@ -766,6 +790,312 @@
       "start": 15,
       "end": 16,
       "text": "- Owner-only UI uses same-origin local assets and text rendering. On failed save, reload before retrying. Local temporary observation selection is preserved while initial preference loading if the operator already clicked it.\n- Migration is additive, within the existing database migration advisory transaction; no startup insert, delete, reset or schema alteration of other tables. Rollback app code retains the preference table and its data. Do not drop production tables or modify roles to roll back."
+    },
+    {
+      "id": "doc-81",
+      "path": "docs/agent-evaluation.md",
+      "title": "Reproducible AI contract evaluation",
+      "heading": "Reproducible AI contract evaluation",
+      "start": 3,
+      "end": 8,
+      "text": "Run `npm run evaluate` from a clean installation. The CLI prints the fixed dataset\nversion, SHA-256 of its canonical JSON, pinned documentation revision, per-category\ncounts and individual fictional case IDs. It exits nonzero for any failed case.\nNo Slack, database, Groq inference, external URL, live member data or credentials\nare used by this evaluation. This is a small deterministic contract suite, not\na statistically representative model accuracy or security certification."
+    },
+    {
+      "id": "doc-82",
+      "path": "docs/agent-evaluation.md",
+      "title": "Reproducible AI contract evaluation",
+      "heading": "Reproducible AI contract evaluation",
+      "start": 12,
+      "end": 16,
+      "text": "| Retrieval | At least one independently labeled source among the first four results |\n| Abstention | Unsupported questions return no evidence |\n| Screening | Disallowed input returns invalid and no evidence |\n| Visibility | Synthetic private candidates cannot alter unauthorized rankings |\n| Parser | Canned valid order accepted; malformed, duplicate, invented, tool or refusal output rejected |"
+    },
+    {
+      "id": "doc-83",
+      "path": "docs/agent-evaluation.md",
+      "title": "Reproducible AI contract evaluation",
+      "heading": "Reproducible AI contract evaluation",
+      "start": 18,
+      "end": 22,
+      "text": "Initial run found a genuine retrieval miss: \"register a second passkey\" returned\nno evidence. Normalizing registration/enrollment terminology fixed it without\nchanging dataset labels. Baseline 38/39; corrected 39/39 (11 retrieval, 5 abstention,\n8 screening, 5 visibility, 10 parser). Future changes must report actual outcomes;\ndo not edit labels to hide failures. Live Groq performance remains unmeasured."
+    },
+    {
+      "id": "doc-84",
+      "path": "docs/agent-evaluation.md",
+      "title": "Reproducible AI contract evaluation",
+      "heading": "Owner console",
+      "start": 26,
+      "end": 30,
+      "text": "The authenticated owner can explicitly run the offline suite under Project\nKnowledge. The recorded summaries contain only version, dataset hash, pinned\nsource revision, timestamp and five category counters. No user input, private\nretrieval, scores, identities or raw model responses are saved. The server\nderives the verified workspace namespace; no caller-supplied scope is accepted."
+    },
+    {
+      "id": "doc-85",
+      "path": "docs/agent-evaluation.md",
+      "title": "Reproducible AI contract evaluation",
+      "heading": "Owner console",
+      "start": 31,
+      "end": 38,
+      "text": "Same-origin authenticated owner session and bounded JSON are required; the\nviewer, bearer-only client and public demo have no access. History is opt-in\nmanual, no scheduled action, with a durable one-hour cooldown, up to ten\nsummaries per workspace, 30-day visible retention, and 100 global slots. Old\nsummaries are pruned for that workspace on a later recorded run. Capacity\nexhaustion fails closed; there is no cross-workspace deletion. FORCE RLS and\nexplicit namespace predicates are complementary; a privileged database role can\nbypass RLS, so production role isolation must not be inferred."
+    },
+    {
+      "id": "doc-86",
+      "path": "docs/agent-evaluation.md",
+      "title": "Reproducible AI contract evaluation",
+      "heading": "Owner console",
+      "start": 40,
+      "end": 41,
+      "text": "Additive schema migration only; rollback retains records. A result proves the\nfixed fictional contract checks ran, not live service or generative model quality."
+    },
+    {
+      "id": "doc-87",
+      "path": "docs/durable-incident-management.md",
+      "title": "Durable incident review ledger",
+      "heading": "Durable incident review ledger",
+      "start": 3,
+      "end": 8,
+      "text": "The owner console records grouped incident evidence on explicit request. It is\nnot a health monitor or automated remediation engine. It uses only the verified\nworkspace's durable workflow execution failures/expired recoverable leases,\nrecorded signed GitHub CI failures, and offline evaluation mismatches from\nthe past seven days. No unscoped legacy diagnostics, identities, raw errors,\nsecrets, private content, or model queries enter this ledger."
+    },
+    {
+      "id": "doc-88",
+      "path": "docs/durable-incident-management.md",
+      "title": "Durable incident review ledger",
+      "heading": "Durable incident review ledger",
+      "start": 12,
+      "end": 15,
+      "text": "| Workflow failure | High | Inspect recorded step and redacted logs |\n| Recoverable workflow lease | Medium | Inspect eligibility in the workflow ledger |\n| Signed CI failure | High | Inspect exact recorded CI evidence and fix checks in a PR |\n| Offline evaluation mismatch | Medium | Reproduce fixture failures and retain labels |"
+    },
+    {
+      "id": "doc-89",
+      "path": "docs/durable-incident-management.md",
+      "title": "Durable incident review ledger",
+      "heading": "Durable incident review ledger",
+      "start": 17,
+      "end": 25,
+      "text": "Choose **Record incident evidence** to group the current bounded records; duplicate\nrefreshes do not create duplicate incident or timeline events. The latest evidence\ntimestamp (and increased count at that timestamp) fences repeated observations.\nCounts represent evidence in the seven-day window at last observation, not an\never-increasing incident count. A missing/newly successful record does not\nautomatically resolve a previously recorded issue. Acknowledge, investigate,\nthen explicitly mark resolved; later newer evidence reopens the group. Manual\nreopen is also supported. The version fence rejects stale clicks and concurrent\nreplays. No provider call, workflow execution, message or repair is performed."
+    },
+    {
+      "id": "doc-90",
+      "path": "docs/durable-incident-management.md",
+      "title": "Durable incident review ledger",
+      "heading": "Durable incident review ledger",
+      "start": 27,
+      "end": 36,
+      "text": "The fixed four groups per workspace, 100 global incident slots and 100 events per\ngroup bound storage. The timeline is append-only through application routes,\nand changes and their timeline event are committed atomically. Only own resolved\ngroups older than 30 days (including last evidence) are pruned on explicit\nrefresh; open issues are retained, not hidden. Capacity exhaustion fails closed\nwithout evicting outstanding evidence. A privileged database role may bypass\nRLS; forced scoped policies and SQL predicates complement each other, not a\nclaim of isolation from the database administrator. Exact-origin authenticated\nowner routes, strict inputs, no external API or free-text content. Public demo,\nviewer and bearer-only users cannot reach these operations."
+    },
+    {
+      "id": "doc-91",
+      "path": "docs/durable-incident-management.md",
+      "title": "Durable incident review ledger",
+      "heading": "Durable incident review ledger",
+      "start": 38,
+      "end": 41,
+      "text": "Migration adds two dedicated tables; rollback retains them. Verify fresh CI\nand a qualified owner session before recording real evidence. The existing\nread-only triage panel remains separate because unscoped old claims are not\nattributed to a tenant."
+    },
+    {
+      "id": "doc-92",
+      "path": "docs/persistent-observability.md",
+      "title": "Persistent observation snapshots",
+      "heading": "Persistent observation snapshots",
+      "start": 3,
+      "end": 10,
+      "text": "The owner can explicitly capture a bounded **60-minute process-local** summary.\nA separate tracker records only fixed operation classes that start and finish in\nthe same verified deployment namespace. It is not retroactively populated from\nthe older process-wide panel. The tracker resets when the selected namespace\nchanges; on restart, only new samples count. Existing 15/60-minute transient\ncharts continue independently. A snapshot may include partial minute buckets.\nThe durable workflow execute endpoint is instrumented as an authorized request,\nnot as a claim that every workflow step succeeded."
+    },
+    {
+      "id": "doc-93",
+      "path": "docs/persistent-observability.md",
+      "title": "Persistent observation snapshots",
+      "heading": "Persistent observation snapshots",
+      "start": 12,
+      "end": 19,
+      "text": "The record contains observation-minute count, sample and outcome counters, rounded\nmean/max latency, saturation and latency-cap flags, and a capture timestamp. No\nraw commands, routes, IDs, prompts, provider payloads, member data, credentials,\nprocess identifiers or external telemetry. Zero observations have null latency;\nhandled means a response, not provider correctness. The chart compares at most\n12 recent individual captures, and detailed list up to 24. Do not sum overlapping\nwindows or interpret absence as downtime, health, or uptime. No automatic capture,\nscheduler, background worker or paid infrastructure is needed."
+    },
+    {
+      "id": "doc-94",
+      "path": "docs/persistent-observability.md",
+      "title": "Persistent observation snapshots",
+      "heading": "Access and retention",
+      "start": 23,
+      "end": 30,
+      "text": "Only an exact-origin authenticated owner session with a verified workspace\nnamespace may request capture or read history. Strict fixed action, no submitted\nmetric counts or scope. The server derives a bounded snapshot after a durable\ntransactional one-hour cooldown. FORCE RLS and explicit namespace filters are\ncomplementary; a privileged database role may bypass RLS. Maximum 24 snapshots\nper scope, 200 global slots, seven-day visible window. Old/excess owned snapshots\nare pruned on a later capture; global exhaustion fails closed without evicting\nanother scope. A capture does not call providers or execute workflows."
+    },
+    {
+      "id": "doc-95",
+      "path": "docs/persistent-observability.md",
+      "title": "Persistent observation snapshots",
+      "heading": "Access and retention",
+      "start": 32,
+      "end": 34,
+      "text": "Additive schema migration only. Rollback retains snapshots. The public demo and\nviewer have no controls or history. A capture is evidence of recorded operations\nin a single process, not a live check or accuracy benchmark."
+    },
+    {
+      "id": "doc-96",
+      "path": "docs/connector-catalog.md",
+      "title": "Connector capability catalog",
+      "heading": "Connector capability catalog",
+      "start": 3,
+      "end": 7,
+      "text": "The authenticated owner may load a fixed integration catalog in the console,\nsearch by capability/name/category and filter by configuration state. Each entry\nseparates configuration, process-local state and scoped historical evidence.\nThere is no credential form, arbitrary connector URL, install action or\nnetwork call to a provider. A valid configuration is not proof of connectivity."
+    },
+    {
+      "id": "doc-97",
+      "path": "docs/connector-catalog.md",
+      "title": "Connector capability catalog",
+      "heading": "Connector capability catalog",
+      "start": 11,
+      "end": 19,
+      "text": "| PostgreSQL | Scoped records and read-only database workflow step |\n| Slack | Private operator commands and explicitly approved diagnostic message |\n| Groq | Explicit constrained evidence ordering, synthetic diagnostic input |\n| Google Sheets | Configured metadata verification; CRM writes paused |\n| Resend email | Explicit diagnostic email; acceptance is not receipt |\n| GitHub public | Fixed repository release evidence command |\n| GitHub signed | Opt-in signed main CI event receiver |\n| Render | Hosting only; no agent management connector |\n| Slack workspace installation | Optional encrypted grant quarantine; no active workspace routing |"
+    },
+    {
+      "id": "doc-98",
+      "path": "docs/connector-catalog.md",
+      "title": "Connector capability catalog",
+      "heading": "Connector capability catalog",
+      "start": 21,
+      "end": 31,
+      "text": "Configuration is derived from existing validated status projections and opt-in\nflags. The last scoped recorded completed workflow database pass, and latest\nsigned CI conclusion in a bounded seven-day window, are inspected in a\nread-only transaction with explicit scope. These are historical only. Unscoped\nlegacy provider diagnostic claims are deliberately not attributed to a workspace.\nThe catalog does not test provider receipts, check a live model, send Slack or\nemail, edit spreadsheets, deploy, or enable any integration. A missing record\nis not a failure. Local client initialization or observed socket is not proof\nof remote provider health. When historic evidence cannot be read, it is labeled\nunavailable. No run ID, commit SHA, namespace, environment value, request body\nor provider credential is returned. Existing configuration remains unchanged."
+    },
+    {
+      "id": "doc-99",
+      "path": "docs/connector-catalog.md",
+      "title": "Connector capability catalog",
+      "heading": "Connector capability catalog",
+      "start": 33,
+      "end": 36,
+      "text": "This is an owner-only fixed read surface: verified deployment scope, same-origin\nread header, no query parameters, no caller-provided identities. No mutation\nor new database tables. Public demo, viewer and bearer-only clients cannot load\nthe catalog. Related links point only to fixed existing console sections."
+    },
+    {
+      "id": "doc-100",
+      "path": "docs/slack-oauth-readiness.md",
+      "title": "Isolated Slack installation readiness",
+      "heading": "Isolated Slack installation readiness",
+      "start": 3,
+      "end": 8,
+      "text": "**Off by default.** This is an opt-in installation quarantine, not active\nmulti-workspace routing or public Slack Marketplace distribution. The existing\nSocket Mode app, operator allowlist, owner passkeys and legacy records are\nunchanged. No new workspace gains dashboard access, commands, workflow execution,\nmember access or automatic actions. The encrypted grant is never consumed by\nthe existing bot or tenant-access reader."
+    },
+    {
+      "id": "doc-101",
+      "path": "docs/slack-oauth-readiness.md",
+      "title": "Isolated Slack installation readiness",
+      "heading": "Setup (separate app, explicit approval)",
+      "start": 12,
+      "end": 15,
+      "text": "1. In a separately created private Slack app, configure only the bot scope\n   `team:read` (workspace metadata). No user, message/history, admin or other\n   scopes; no token rotation, Enterprise installation, public distribution or\n   automatic app installation. Do not modify the existing Socket Mode app."
+    },
+    {
+      "id": "doc-102",
+      "path": "docs/slack-oauth-readiness.md",
+      "title": "Isolated Slack installation readiness",
+      "heading": "Setup (separate app, explicit approval)",
+      "start": 27,
+      "end": 35,
+      "text": "4. In the existing owner console, check status, choose Begin Slack approval,\n   verify the separate app and intended workspace in Slack, then consent only\n   if exactly the stated scope is shown. A clean return page links back to the\n   existing console; manually check status and finalize the staged grant in\n   the same original owner browser session. This is a real exchange and may\n   install the separate app. Do not proceed with an unexpected team or scope.\n5. Quarantined means an encrypted validated grant was stored, **not** active\n   workspace service. Stop here pending a separately reviewed tenant-specific\n   routing/authorization rollout, revocation and rotation strategy."
+    },
+    {
+      "id": "doc-103",
+      "path": "docs/slack-oauth-readiness.md",
+      "title": "Isolated Slack installation readiness",
+      "heading": "Setup (separate app, explicit approval)",
+      "start": 40,
+      "end": 42,
+      "text": "This confidential server flow uses the exact Slack v2 endpoint and Basic\nclient authentication; it does not enable PKCE's separate public-client setting\nor claim PKCE support in this app."
+    },
+    {
+      "id": "doc-104",
+      "path": "docs/slack-oauth-readiness.md",
+      "title": "Isolated Slack installation readiness",
+      "heading": "Threat model",
+      "start": 46,
+      "end": 53,
+      "text": "Seven-minute state, random 256-bit state and browser cookie stored as hashes;\nthe Lax HttpOnly Secure host-only callback cookie permits a top-level Slack\nreturn without relaxing the existing Strict dashboard cookie. Callback accepts\nonly exact code/state keys and stages encrypted code under the bound verified\nscope, configuration generation and still-valid owner session. A fixed 12-callback/minute process budget bounds callback database work. Redirects strip\nthe query. The application never logs raw query/code/token, returns them in\nstatus, or prints provider error bodies; review hosting/access-log redaction\nbefore enabling (OAuth itself transfers the code in the callback URL). An"
+    },
+    {
+      "id": "doc-105",
+      "path": "docs/slack-oauth-readiness.md",
+      "title": "Isolated Slack installation readiness",
+      "heading": "Threat model",
+      "start": 54,
+      "end": 58,
+      "text": "explicit same-origin authenticated owner POST proves the same cookie/session,\nclaims the code atomically and clears it before a single bounded exchange.\nLost/uncertain exchange is never retried automatically. Strict response\nvalidation rejects other team/app, enterprise, extra scope, user or rotating\ntokens; Slack's team hint alone is not evidence of the installed team."
+    },
+    {
+      "id": "doc-106",
+      "path": "docs/slack-oauth-readiness.md",
+      "title": "Isolated Slack installation readiness",
+      "heading": "Threat model",
+      "start": 60,
+      "end": 65,
+      "text": "Encrypted temporary code and quarantined bot token use AES-256-GCM with random\n96-bit IV, authenticated purpose/namespace/configuration/reference binding.\nNo plaintext token is saved, exposed or usable by existing runtime. Two\nadditive, isolated FORCE RLS tables have explicit namespace filters and fixed\n100-slot bounds, one attempt/quarantine per namespace. This is defense in depth,\nnot protection from a privileged database role plus encryption key. Expired"
+    },
+    {
+      "id": "doc-107",
+      "path": "docs/slack-oauth-readiness.md",
+      "title": "Isolated Slack installation readiness",
+      "heading": "Threat model",
+      "start": 66,
+      "end": 72,
+      "text": "pre-exchange attempts are pruned on next authorized begin. Claimed/uncertain\nattempts are preserved to prevent replay after crashes; if grant/response is\nuncertain or validation rejects, inspect and revoke/uninstall the separate\nSlack app manually before any administrator-reviewed reset. Turning the feature\noff blocks all endpoints but does not revoke a remote grant. Key/app or owner credential rotation\nchanges the config fingerprint and fails closed rather than overwriting a\nquarantined token. No automatic reset, token refresh, or remote revocation."
+    },
+    {
+      "id": "doc-108",
+      "path": "docs/slack-oauth-readiness.md",
+      "title": "Isolated Slack installation readiness",
+      "heading": "Threat model",
+      "start": 74,
+      "end": 77,
+      "text": "The callback never exchanges a code by itself, and no user-input URL, raw\nscope or team can be supplied. Test with fictional grants and actual disposable\nPostgreSQL only. Production is deliberately disabled; do not claim live\ninstall or router verification."
+    },
+    {
+      "id": "doc-109",
+      "path": "docs/grounded-project-search.md",
+      "title": "Grounded project search",
+      "heading": "Grounded project search",
+      "start": 3,
+      "end": 3,
+      "text": "Search the project's authorized documentation locally, with exact reviewed excerpts and immutable source-line citations. The new search complements the existing constrained Groq evidence-ordering command. It is not a generative answer, an external document crawler, an open-ended RAG pipeline, or a way to execute actions."
+    },
+    {
+      "id": "doc-110",
+      "path": "docs/grounded-project-search.md",
+      "title": "Grounded project search",
+      "heading": "Search modes",
+      "start": 7,
+      "end": 8,
+      "text": "- In the existing verified private operations Slack channel, use `/analyze search workflow lease recovery`, `/analyze search passkey token rotation` or `/analyze search github webhook signature`. The bot rechecks the configured private channel and operator, responds only to the requester, and returns reviewed public excerpts or abstains. A process-local 30-second cooldown and one in-flight metadata check bound requests.\n- In the authenticated owner dashboard, search **Reviewed public docs** or select **Recorded workspace status**. Try `workflow run status`, `saved designs`, `github ci status`, or `workspace status` in the latter mode. The application retrieves only relevant scoped status aggregates from existing workflow, template and GitHub evidence stores. This mode never reads member profiles, private messages, CRM records or raw provider data. A recorded CI result or completed workflow is not proof of current health."
+    },
+    {
+      "id": "doc-111",
+      "path": "docs/grounded-project-search.md",
+      "title": "Grounded project search",
+      "heading": "Provenance and trust",
+      "start": 27,
+      "end": 27,
+      "text": "The reproducible generator reads the exact pinned revision locally. Review new source ranges and pin an accepted revision before intentionally refreshing the catalog; do not simply relabel historical excerpts as current."
+    },
+    {
+      "id": "doc-112",
+      "path": "docs/grounded-project-search.md",
+      "title": "Grounded project search",
+      "heading": "Provenance and trust",
+      "start": 29,
+      "end": 29,
+      "text": "Lexical BM25 scores the authorized corpus after filtering, with bounded token normalization, coverage threshold and at most four results. Sensitive/instruction-shaped and unsupported queries are screened locally, not echoed or forwarded. The filter is conservative, not a comprehensive DLP system. No search query, private status, model prompt or credential is logged, persisted or sent to Groq or another model. The existing separate `/analyze knowledge` model ranker remains constrained to its previous reviewed public inputs."
+    },
+    {
+      "id": "doc-113",
+      "path": "docs/grounded-project-search.md",
+      "title": "Grounded project search",
+      "heading": "Provenance and trust",
+      "start": 31,
+      "end": 33,
+      "text": "Known private workspace evidence is computed on explicit owner request, with server-derived namespace and exact scoped store reads. It receives no public link or fabricated citation; it is labeled **Recorded workspace evidence**. The viewer, unauthenticated requests and bearer-only credentials cannot access the search interface. The current app is single-workspace; this does not authorize multi-workspace onboarding or private-corpus ingestion.\n\nThe owner interface renders text safely and restricts links to the reviewed GitHub source format. The public fictional demo does not include the owner search UI."
+    },
+    {
+      "id": "doc-114",
+      "path": "docs/grounded-project-search.md",
+      "title": "Grounded project search",
+      "heading": "Verification",
+      "start": 37,
+      "end": 37,
+      "text": "Deterministic tests check exact source-line provenance, relevance, unsupported and instruction-shaped inputs, visibility filtering before scoring, private aggregate isolation, real owner HTTP/Slack handler gates and actual isolated PostgreSQL scoped records. This is evidence of the implemented retrieval contract, not a general measure of AI accuracy. No private query, model invocation, provider action or live account data is used in the fixtures."
     }
   ]
 }

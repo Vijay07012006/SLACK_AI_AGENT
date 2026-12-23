@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 
 // Reviewed public documentation only. Explicit line selections exclude
 // source code blocks, credentials, provider setup URLs and private records.
-const revision='5c3b780474f121bfaf6a70da68f0b7c5a83b8d3c';
+const revision='2a2d830cf36e0cdd03fa087e68186c198c64dabd';
 const selected={
  'durable-workflows.md':[[3,3],[24,26],[28,28],[32,33],[34,34],[35,35],[37,37],[41,42],[43,43],[44,44],[45,45]],
  'visual-workflow-designer.md':[[3,3],[7,8],[9,10],[12,12],[26,26],[28,28]],
@@ -17,7 +17,13 @@ const selected={
  'data-governance.md':[[53,53],[54,54],[55,55],[56,56],[68,68]],
  'controlled-workflow-execution.md':[[3,3],[7,8],[10,10],[14,14],[16,16],[18,18]],
  'security-reliability-center.md':[[3,3],[8,8],[9,9],[10,10],[11,11],[13,13],[17,17],[19,19]],
- 'workspace-preferences.md':[[3,3],[7,7],[9,9],[13,14],[15,16]]
+ 'workspace-preferences.md':[[3,3],[7,7],[9,9],[13,14],[15,16]],
+ 'agent-evaluation.md':[[3,8],[12,16],[18,22],[26,30],[31,38],[40,41]],
+ 'durable-incident-management.md':[[3,8],[12,15],[17,25],[27,36],[38,41]],
+ 'persistent-observability.md':[[3,10],[12,19],[23,30],[32,34]],
+ 'connector-catalog.md':[[3,7],[11,19],[21,31],[33,36]],
+ 'slack-oauth-readiness.md':[[3,8],[12,15],[27,35],[40,42],[46,53],[54,58],[60,65],[66,72],[74,77]],
+ 'grounded-project-search.md':[[3,3],[7,8],[27,27],[29,29],[31,33],[37,37]]
 };
 const root=fileURLToPath(new URL('../',import.meta.url)),sources=[],passages=[];
 for(const [file,ranges] of Object.entries(selected)){

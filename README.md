@@ -86,6 +86,7 @@ Start from [.env.example](.env.example) and the [operations runbook](docs/operat
 | [Controlled execution](docs/controlled-workflow-execution.md) | Durable claims, expiry and fencing |
 | [Knowledge and AI](docs/project-knowledge.md) | Reviewed source, model/fallback and provider limits |
 | [AI contract evaluation](docs/agent-evaluation.md) | Reproducible offline suite and scoped summary history |
+| [Current knowledge catalog](docs/knowledge-catalog-release.md) | 114 exact reviewed passages and 47 offline contracts |
 | [Incident review ledger](docs/durable-incident-management.md) | Grouped recorded failures and manual lifecycle |
 | [Persistent observations](docs/persistent-observability.md) | Owner-controlled aggregate captures and historical trends |
 | [Connector capability catalog](docs/connector-catalog.md) | Read-only configuration and scoped historical evidence |
