@@ -25,11 +25,11 @@ flowchart LR
 | Signed GitHub CI evidence | Latest recorded scoped result; reports missing, stale, disabled, success, failure or review. No GitHub request or deployment. |
 | Recorded integration history | Bounded status-only aggregate of existing owner diagnostics; reports none, pending, review, recent or stale. This is not new provider health or proof of recipient delivery. |
 
-The definition is versioned `readiness.v1`: database first, up to three different allowlisted steps, no arbitrary text, SQL, tools, credentials, prompts or URLs. Each proposal freezes its step order and due time. The standard UI proposes all three steps. The engine accepts safe subsets/orders for a future visual builder.
+The definition is versioned `readiness.v1`: database first, up to three different allowlisted steps, no arbitrary text, SQL, tools, credentials, prompts or URLs. Each proposal freezes its step order and due time. The [visual workflow designer](visual-workflow-designer.md) can choose safe subsets and reorder the two optional steps. Proposed runs freeze their exact step order.
 
 ## Use
 
-1. In the authenticated owner dashboard, locate **Release readiness workflow**. Optionally choose a due time up to seven days in the future, or leave it blank for immediate eligibility. Propose the plan.
+1. In the authenticated owner dashboard, locate **Visual workflow designer**. Optionally choose a due time up to seven days in the future, or leave it blank for immediate eligibility. Propose the plan.
 2. Approve it; separately click **Confirm execution / due time**. Neither step runs anything.
 3. When due, click **Execute / resume**. The engine claims the current step and records the result, then may continue within the bounded request budget. If interrupted, refresh and explicitly resume. If a step is unavailable it stops; explicitly retry only after reviewing the result. A maximum of two attempts per step is enforced.
 4. Review each recorded result; a completed workflow means the sequence recorded evidence, not that all checks passed or that deployment succeeded. Cancel a proposed, approved or queued run if no longer needed.

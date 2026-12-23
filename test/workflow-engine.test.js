@@ -57,9 +57,9 @@ test('actual workflow HTTP endpoints require owner session, same-origin mutation
  }finally{await new Promise(r=>server.close(r));}
 });
 test('workflow controls never render for viewer or synthetic public demo',()=>{
- assert.match(renderDashboard({sessionAuthenticated:true,workflowsEnabled:true}),/Release readiness workflow/);
+ assert.match(renderDashboard({sessionAuthenticated:true,workflowsEnabled:true}),/id="workflow-engine"/);
  assert.match(renderDashboard({sessionAuthenticated:true,workflowsEnabled:true}),/workflow-runs.js/);
- assert.doesNotMatch(renderDashboard({workflowsEnabled:true}),/workflow-runs.js|Release readiness workflow/);
- assert.doesNotMatch(renderViewerDashboard(5,{sessionAuthenticated:true}),/workflow-runs.js|Release readiness workflow/);
- assert.doesNotMatch(renderDashboard({...demoDashboardView(),sessionAuthenticated:true,workflowsEnabled:true}),/workflow-runs.js|Release readiness workflow/);
+ assert.doesNotMatch(renderDashboard({workflowsEnabled:true}),/workflow-runs.js|id="workflow-engine"/);
+ assert.doesNotMatch(renderViewerDashboard(5,{sessionAuthenticated:true}),/workflow-runs.js|id="workflow-engine"/);
+ assert.doesNotMatch(renderDashboard({...demoDashboardView(),sessionAuthenticated:true,workflowsEnabled:true}),/workflow-runs.js|id="workflow-engine"/);
 });

@@ -210,9 +210,8 @@ export async function executeWorkflow(store,agent,scope,id,expected,{env=process
  return {status:advanced?'advanced':'conflict',run:await store.get(scope,id)};
 }
 
-export function registerWorkflowRoutes(app,agent,auth,jsonParser,env=process.env){
- const store=agent.workflowStore??createWorkflowStore(agent.pool);
- const scope=()=>activeWorkspaceNamespace(agent,env);let executing=0;
+export function workflowRequestGuards(agent,jsonParser,env=process.env){
+ const scope=()=>activeWorkspaceNamespace(agent,env);
  const fail=(res,status)=>privateHeaders(res).status(status).json({status:'unavailable'});
  const gate=(req,res,next)=>{
   privateHeaders(res);
@@ -231,6 +230,11 @@ export function registerWorkflowRoutes(app,agent,auth,jsonParser,env=process.env
   if(!exactOrigin(req,env)||req.get('x-agent-workflow')!=='mutate'||hasDuplicateHeader(req,'x-agent-workflow')||!req.is('application/json'))return fail(res,403);
   jsonParser(req,res,error=>error?fail(res,400):next());
  };
+ return {scope,fail,gate,readGate,mutation};
+}
+export function registerWorkflowRoutes(app,agent,auth,jsonParser,env=process.env){
+ const store=agent.workflowStore??createWorkflowStore(agent.pool);
+ const {scope,fail,gate,readGate,mutation}=workflowRequestGuards(agent,jsonParser,env);let executing=0;
  app.get('/workflows/runs',readGate,auth,gate,async(req,res)=>{
   try{return res.json({runs:await store.list(req.workflowScope)});}catch{return fail(res,503);}
  });

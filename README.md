@@ -11,7 +11,7 @@
 | | |
 | --- | --- |
 | **Slack knowledge assistant** — private, source-linked answers, curated public guide, evidence-based triage and release lookups. | **Controlled AI** — Groq orders fixed reviewed evidence; strict output validation and deterministic fallback prevent invented facts or actions. |
-| **Human-approved workflow** — separate plan approval and execution, durable claims, lease fencing and explicitly confirmed recovery. | **Operations dashboard** — responsive owner console, status history and process-local metrics; the optional viewer sees aggregates only. |
+| **Human-approved workflow** — visual allowlisted design, reusable templates, separate plan approval and execution, durable claims and lease fencing. | **Operations dashboard** — responsive owner console, status history and process-local metrics; the optional viewer sees aggregates only. |
 | **Secure sign-in** — revocable sessions, exact browser origin, optional owner passkeys and token recovery. | **Provider diagnostics** — capped, separately confirmed checks with synthetic inputs, status-only records and explicit uncertainty. |
 | **Workspace preferences** — explicitly saved observability window and comfortable/compact display defaults; database-scoped to the configured verified workspace namespace. | **Verification lab** — credential-free fictional demo, isolated PostgreSQL worker tests, CI and reproducible synthetic benchmark. |
 
@@ -91,6 +91,7 @@ Start from [.env.example](.env.example) and the [operations runbook](docs/operat
 | [Workspace authorization](docs/tenant-access.md) | Role matrix, isolated tenant access and opt-in verified owner check |
 | [GitHub release evidence](docs/github-release-events.md) | Optional signed CI event history, durable replay protection and safe activation |
 | [Durable workflow engine](docs/durable-workflows.md) | Versioned read-only steps, approval, due times and fenced recovery |
+| [Visual workflow designer](docs/visual-workflow-designer.md) | Reusable scoped designs and exact immutable execution order |
 | [Operator runbook](docs/operations-runbook.md) | Configuration, rollout, verification and rollback |
 | [Portfolio case study](docs/portfolio-case-study.md) | Fictional demonstration and interview discussion |
 
