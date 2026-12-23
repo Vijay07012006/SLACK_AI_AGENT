@@ -4,12 +4,12 @@ const ROLES=['owner','viewer'];
 const MAX_ACTIVE=10;
 const MAX_ATTEMPTS=20;
 const digest=(domain,value)=>createHash('sha256').update(domain).update('\0').update(value).digest('hex');
-const sessionHash=value=>digest('slack-agent:dashboard:session:v1',value);
-const version=(role,value)=>digest('slack-agent:dashboard:credential:v1:'+role,value);
+export const sessionHash=value=>digest('slack-agent:dashboard:session:v1',value);
+export const version=(role,value)=>digest('slack-agent:dashboard:credential:v1:'+role,value);
 const ownerValid=value=>typeof value==='string'&&value.length>=32;
 const viewerValid=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43,128}$/.test(value);
 const equal=(a,b)=>timingSafeEqual(Buffer.from(digest('credential-comparison',a),'hex'),Buffer.from(digest('credential-comparison',b),'hex'));
-const rawValid=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value)&&Buffer.from(value,'base64url').length===32&&Buffer.from(value,'base64url').toString('base64url')===value;
+export const rawValid=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value)&&Buffer.from(value,'base64url').length===32&&Buffer.from(value,'base64url').toString('base64url')===value;
 const query=(pool,text,values=[])=>pool.query({text,values,query_timeout:5000});
 
 export async function initDashboardSessions(client){
@@ -33,6 +33,21 @@ export async function initDashboardSessions(client){
     )`);
 }
 
+// Internal shared issuance: normal login and verified passkey auth use the
+// same role cap/version/session hash. Caller owns the database transaction.
+export async function issueDashboardSessionInTransaction(client,role,configuredToken){
+ if(!ROLES.includes(role)||!(role==='owner'?ownerValid(configuredToken):viewerValid(configuredToken)))throw Error('Dashboard credential unavailable');
+ const raw=randomBytes(32).toString('base64url'),hash=sessionHash(raw),credentialVersion=version(role,configuredToken);
+ await query(client,"SELECT pg_advisory_xact_lock(hashtext('slack-agent-dashboard-sessions-v1:' || $1))",[role]);
+ await query(client,`DELETE FROM dashboard_sessions WHERE role=$1 AND
+   (credential_version<>$2 OR created_at<=clock_timestamp()-INTERVAL '7 days'
+     OR last_seen_at<=clock_timestamp()-INTERVAL '12 hours')`,[role,credentialVersion]);
+ await query(client,`DELETE FROM dashboard_sessions WHERE session_hash IN (
+   SELECT session_hash FROM dashboard_sessions WHERE role=$1
+   ORDER BY created_at DESC,session_hash DESC OFFSET $2)`,[role,MAX_ACTIVE-1]);
+ await query(client,`INSERT INTO dashboard_sessions(session_hash,role,credential_version) VALUES($1,$2,$3)`,[hash,role,credentialVersion]);
+ return raw;
+}
 export function createDashboardSessionStore(pool){
   return {
     async reserveLoginAttempt(role){
@@ -56,23 +71,11 @@ export function createDashboardSessionStore(pool){
     // Internal only: caller must first verify the current role credential.
     async issue(role,configuredToken){
       if(!ROLES.includes(role)||!(role==='owner'?ownerValid(configuredToken):viewerValid(configuredToken)))throw Error('Dashboard credential unavailable');
-      const raw=randomBytes(32).toString('base64url'),hash=sessionHash(raw),credentialVersion=version(role,configuredToken);
       const client=await pool.connect();let committed=false;
       try{
         await query(client,'BEGIN');
         await query(client,"SET LOCAL statement_timeout='5s'");
-        // Serializes only issuance for the same role; resolution/logout never
-        // acquire this lock or issue other role locks.
-        await query(client,"SELECT pg_advisory_xact_lock(hashtext('slack-agent-dashboard-sessions-v1:' || $1))",[role]);
-        await query(client,`DELETE FROM dashboard_sessions WHERE role=$1 AND
-          (credential_version<>$2 OR created_at<=clock_timestamp()-INTERVAL '7 days'
-            OR last_seen_at<=clock_timestamp()-INTERVAL '12 hours')`,[role,credentialVersion]);
-        // Evict the oldest if there are already ten active sessions, using
-        // stable ordering for equal creation timestamps; no unbounded history.
-        await query(client,`DELETE FROM dashboard_sessions WHERE session_hash IN (
-          SELECT session_hash FROM dashboard_sessions WHERE role=$1
-          ORDER BY created_at DESC,session_hash DESC OFFSET $2)`,[role,MAX_ACTIVE-1]);
-        await query(client,`INSERT INTO dashboard_sessions(session_hash,role,credential_version) VALUES($1,$2,$3)`,[hash,role,credentialVersion]);
+        const raw=await issueDashboardSessionInTransaction(client,role,configuredToken);
         await query(client,'COMMIT');committed=true;
         return raw;
       } finally {

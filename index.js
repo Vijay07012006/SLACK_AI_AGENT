@@ -15,6 +15,7 @@ import { checkSlackHistoryScope } from './src/services/slack-scope-check.js';
 import { pathToFileURL } from 'node:url';
 import { isOperator, dashboardMutationGuard } from './src/services/safety.service.js';
 import { registerOperationsActions } from './src/services/operations-actions.js';
+import { registerDashboardPasskeyRoutes } from './src/services/dashboard-passkeys.js';
 import { createDashboardSessionStore } from './src/services/dashboard-sessions.js';
 import { registerDashboardSessionRoutes, sessionDashboardAuth, sessionMutationOrigin } from './src/services/dashboard-http-auth.js';
 import 'express-async-errors';
@@ -251,8 +252,9 @@ export class SlackAIAgent {
     this.app.disable("x-powered-by");
     registerDashboardAssets(this.app);
     const sessionStore=this.dashboardSessionStore??createDashboardSessionStore(this.pool);
-    registerDashboardSessionRoutes(this.app,sessionStore,express.urlencoded({extended:false,limit:"6kb",parameterLimit:2}));
     const auth=(allowViewer=false)=>sessionDashboardAuth(sessionStore,process.env,{allowViewer});
+    const passkeysAvailable=registerDashboardPasskeyRoutes(this.app,this,auth(),express.json({limit:"32kb",strict:true}));
+    registerDashboardSessionRoutes(this.app,sessionStore,express.urlencoded({extended:false,limit:"6kb",parameterLimit:2}),process.env,{passkeysAvailable});
     registerOperationsActions(this.app,this,auth(),sessionMutationOrigin());
     this.app.get("/demo",(_req,res)=>process.env.DEMO_ENABLED==="true"?dashboardHeaders(res).send(renderDashboard(demoDashboardView())):res.sendStatus(404));
 
@@ -305,7 +307,7 @@ export class SlackAIAgent {
         const providerHistory=!this.readOnly&&this.ready?await readIntegrationHistory(client):null;
         await client.query('COMMIT');
         const securityStatus=buildSecurityCenterStatus(this,process.env,{dashboardReadSucceeded:true});
-        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected,securityStatus,observability:req.dashboardSession===true?observabilityFor(this).snapshot():null}));
+        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected,securityStatus,observability:req.dashboardSession===true?observabilityFor(this).snapshot():null,passkeyEnabled:req.dashboardSession===true&&passkeysAvailable()}));
       } catch (error) {
         if(client)try{await client.query('ROLLBACK');}catch{}
         res.status(500).send('Dashboard unavailable');
