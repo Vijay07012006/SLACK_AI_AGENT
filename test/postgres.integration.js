@@ -88,6 +88,41 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
    await p.query("UPDATE agent_tenant.memberships SET state='revoked' WHERE workspace_id=$1 AND principal_id=$2",[a,owner]);
    assert.deepEqual(await store.resolve(owner,a,'workspace.read'),{allowed:false});
    assert.deepEqual(await store.resolve(owner,b,'workspace.read'),{allowed:true,role:'viewer'});
+   // Verified Slack binding and explicit owner bootstrap are tested with
+   // fictional Slack metadata only, never with provider credentials.
+   const {verifiedSlackBootstrapIdentity,verifiedSlackCommandIdentity,provisionVerifiedOwner}=await import('../src/services/slack-tenant-identity.js');
+   const fixture=(team,actor)=>{
+    const env={SLACK_PRIVATE_CHANNEL_ID:'CBOOTSTRAPFIXTURE',SLACK_OPERATOR_IDS:actor};
+    const command={command:'/analyze',team_id:team,user_id:actor,channel_id:env.SLACK_PRIVATE_CHANNEL_ID};
+    const context={teamId:team,userId:actor,botId:'BBOOTFIXTURE',botUserId:'UBOOTFIXTURE',isEnterpriseInstall:false};
+    const auth={ok:true,team_id:team,user_id:context.botUserId,bot_id:context.botId};
+    const channel={ok:true,channel:{id:command.channel_id,is_private:true,is_member:true,is_ext_shared:false,is_shared:false,is_org_shared:false,is_im:false,is_mpim:false,is_archived:false}};
+    const user={ok:true,user:{id:actor,team_id:team,is_owner:true,deleted:false,is_bot:false,is_restricted:false,is_ultra_restricted:false}};
+    return {env,command,context,auth,channel,user,members:{ok:true,members:[actor]}};
+   };
+   const first=fixture('TBOOTFIXTUREA','UOWNERFIXTUREA'),other=fixture('TBOOTFIXTUREA','UOWNERFIXTUREB'),separate=fixture('TBOOTFIXTUREB','UOWNERFIXTUREA');
+   const identity=f=>verifiedSlackBootstrapIdentity(f,f.command.user_id,f.env);
+   const x=identity(first),y=identity(other),z=identity(separate);
+   assert.ok(x&&y&&z);assert.equal(x.workspaceId,y.workspaceId);assert.notEqual(x.principalId,y.principalId);
+   assert.deepEqual(await store.resolve(x.principalId,x.workspaceId,'workspace.read'),{allowed:false});
+   await assert.rejects(provisionVerifiedOwner(ordinary,x),/administrator required/);
+   const creates=await Promise.all(Array.from({length:5},()=>provisionVerifiedOwner(p,x)));
+   assert.equal(creates.filter(r=>r.status==='created').length,1);
+   assert.equal(creates.filter(r=>r.status==='already_provisioned').length,4);
+   assert.deepEqual(await provisionVerifiedOwner(p,y),{status:'conflict'});
+   assert.deepEqual(await provisionVerifiedOwner(p,z),{status:'created'});
+   const bound=verifiedSlackCommandIdentity(first.command,first.context,first.auth,first.channel,first.env);
+   assert.deepEqual(bound,x);
+   assert.deepEqual(await store.resolve(bound.principalId,bound.workspaceId,'workspace.read'),{allowed:true,role:'owner'});
+   assert.deepEqual(await store.resolve(y.principalId,y.workspaceId,'workspace.read'),{allowed:false});
+   assert.deepEqual(await store.resolve(x.principalId,z.workspaceId,'workspace.read'),{allowed:false});
+   assert.deepEqual(await store.resolve(z.principalId,z.workspaceId,'workspace.read'),{allowed:true,role:'owner'});
+   await p.query("UPDATE agent_tenant.memberships SET state='revoked' WHERE workspace_id=$1 AND principal_id=$2",[x.workspaceId,x.principalId]);
+   assert.deepEqual(await provisionVerifiedOwner(p,x),{status:'conflict'});
+   assert.deepEqual(await store.resolve(x.principalId,x.workspaceId,'workspace.read'),{allowed:false});
+   await p.query("UPDATE agent_tenant.workspaces SET state='suspended' WHERE id=$1",[z.workspaceId]);
+   assert.deepEqual(await provisionVerifiedOwner(p,z),{status:'conflict'});
+   assert.deepEqual(await store.resolve(z.principalId,z.workspaceId,'workspace.read'),{allowed:false});
   }finally{
    await ordinary.end();
    await p.query('REVOKE ALL ON agent_tenant.workspaces,agent_tenant.memberships FROM '+role).catch(()=>{});

@@ -1,3 +1,4 @@
+import {createOptionalTenantRuntime,tenantAccessStatus} from './src/services/slack-tenant-identity.js';
 import { registerWorkspacePreferences,verifiedWorkspaceNamespace } from './src/services/workspace-preferences.js';
 import { observabilityFor,observeOwnerMutation,observeCommandResult } from './src/services/observability.js';
 import { isVerifiedPrivateChannel } from './src/services/private-channel.js';
@@ -108,6 +109,7 @@ export class SlackAIAgent {
     // Legacy flags cannot confer member consent or activate outreach.
     this.autonomousEnabled = false;
     this.pool = pool;
+    this.tenantRuntime = createOptionalTenantRuntime();
     this.dependencies = {analyzeWithAI};
     logger.info(`Autonomous Decision Engine enabled: ${this.autonomousEnabled}`);
 
@@ -154,7 +156,7 @@ export class SlackAIAgent {
     });
 
     // Slash Command: /analyze
-    this.slackApp.command("/analyze", async ({ command, ack, respond, client }) => {
+    this.slackApp.command("/analyze", async ({ command, ack, respond, client, context }) => {
       await ack();
       const say = message => respond({...typeof message === "string" ? {text:message} : message,response_type:"ephemeral",unfurl_links:false,unfurl_media:false});
       if (this.stopping || !isOperator(command.user_id, command.channel_id)) { await say("Not authorized for private operations."); return; }
@@ -166,6 +168,12 @@ export class SlackAIAgent {
       };
       try {
         const text = (command.text || "").trim();
+        if (/^access(?:\s|$)/i.test(text)) {
+          if (text.toLowerCase()!=='access') { await say('Usage: /analyze access'); return; }
+          const result=await tenantAccessStatus(this,{command,context});
+          await say(result.status==='authorized'?'Workspace access verified: '+result.role+'. Read-only identity check; no action executed.':result.status==='cooldown'?'Workspace access check cooling down. Try again shortly.':'Workspace access unavailable or not authorized.');
+          return;
+        }
         // Status-only bounded ledger review; no provider check or mutation.
         if (/^triage(?:\s|$)/i.test(text)) {
           const started=performance.now();
@@ -398,6 +406,7 @@ export class SlackAIAgent {
       try{await Promise.race([this.queue.onIdle(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('queue drain timeout')),10000)})]);}
       finally{clearTimeout(timer);}
       if(this.server)await new Promise((resolve,reject)=>{const kill=setTimeout(()=>this.server.closeAllConnections?.(),3000);this.server.close(err=>{clearTimeout(kill);err?reject(err):resolve()});});
+      if(this.tenantRuntime)await this.tenantRuntime.close();
       await closeDatabase();
     })();
     return this.stopPromise;
