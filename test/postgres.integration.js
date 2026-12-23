@@ -18,7 +18,7 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  const legacyAgent=Object.create(SlackAIAgent.prototype);legacyAgent.app=express();legacyAgent.pool=p;legacyAgent.readOnly=true;legacyAgent.thresholds={dm:85,sales:60};
  process.env.DASHBOARD_TOKEN='test-private-dashboard-token-'.repeat(2);legacyAgent.setupExpress();
  const server=legacyAgent.app.listen(0,'127.0.0.1');
- try{await new Promise(r=>server.once('listening',r));const response=await fetch('http://127.0.0.1:'+server.address().port+'/dashboard',{headers:{authorization:'Bearer '+process.env.DASHBOARD_TOKEN}});assert.equal(response.status,200);assert.match(await response.text(),/Synthetic legacy/);assert.equal((await p.query("SELECT COUNT(*) AS count FROM information_schema.columns WHERE table_name='member_analyses' AND column_name='crm_sync_state'")).rows[0].count,'0');}finally{await new Promise(r=>server.close(r));delete process.env.DASHBOARD_TOKEN;}
+ try{await new Promise(r=>server.once('listening',r));const response=await fetch('http://127.0.0.1:'+server.address().port+'/dashboard',{headers:{authorization:'Bearer '+process.env.DASHBOARD_TOKEN}});assert.equal(response.status,200);assert.doesNotMatch(await response.text(),/Synthetic legacy/);assert.equal((await p.query("SELECT COUNT(*) AS count FROM information_schema.columns WHERE table_name='member_analyses' AND column_name='crm_sync_state'")).rows[0].count,'0');}finally{await new Promise(r=>server.close(r));delete process.env.DASHBOARD_TOKEN;}
  await Promise.all([db.initDatabase(),db.initDatabase()]);
  // Real queue claims across independent pools; only synthetic metadata, no providers.
  const {createDurableQueue,JOB_TYPE}=await import('../src/services/durable-queue.js');
@@ -77,7 +77,7 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  const {checkProduction}=await import('../src/services/production-check.js');
  let qaPosts=0;
  const qaAgent=()=>({pool:p,dependencies:{analyzeWithAI:async()=>({fitScore:0})},webClient:{
-  conversations:{info:async()=>({ok:true,channel:{is_private:true,is_member:true,is_ext_shared:false}})},
+  conversations:{info:async()=>({ok:true,channel:{id:'CDUMMY',is_private:true,is_member:true,is_ext_shared:false,is_shared:false,is_org_shared:false,is_im:false,is_mpim:false,is_archived:false}})},
   chat:{postMessage:async({channel})=>{assert.equal(channel,'CDUMMY');qaPosts++;return {ok:true};}}
  }});
  const qaEnv={SLACK_PRIVATE_CHANNEL_ID:'CDUMMY'};
@@ -132,26 +132,19 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  const crm=await Promise.all(Array.from({length:12},()=>db.claimCRMSync(id)));assert.equal(crm.filter(Boolean).length,1);await db.markCRMSync(id,'sent');await db.markCRMSync(id,'uncertain');assert.equal((await db.getAnalysisById(id)).crm_sync_state,'sent');assert.equal(await db.claimCRMSync(id),false);
  const ignoredId=await db.saveMemberAnalysis({...member,id:'UIGNORE'},a,[]);await db.markReviewed(ignoredId,'UOPERATOR');assert.equal(await db.claimAutomaticAction(ignoredId,'tag_sales'),false);assert.equal(await db.claimCRMSync(ignoredId),false);
  assert.equal(Number((await p.query("SELECT COUNT(*) FROM member_analyses WHERE member_id='USYNTHETIC'")).rows[0].count),1);
+ // Member operations remain disabled even in writable production mode.
+ // The existing database fixture exercises persistence primitives only.
  const agent=Object.create(SlackAIAgent.prototype);
- agent.dependencies={getAnalysisById:db.getAnalysisById,claimCRMSync:db.claimCRMSync,markCRMSync:db.markCRMSync};
- const second=await db.saveMemberAnalysis({...member,id:'UCRMSYNTH'},a,[]);let writes=0;
- agent.appendCRM=async(row,operator)=>{assert.equal(row.member_id,'UCRMSYNTH');assert.equal(operator,'UOPERATOR');writes++;return true;};
- const results=await Promise.all([agent.syncCRM(second,'UOPERATOR'),agent.syncCRM(second,'UOPERATOR')]);
- assert.deepEqual(results.sort(),['claimed','sent']);assert.equal(writes,1);assert.equal((await db.getAnalysisById(second)).crm_sync_state,'sent');
- // End-to-end analysis pipeline: real PostgreSQL, actual LangChain prompt and Slack payload builder, fake provider adapters.
- const {RunnableLambda}=await import('@langchain/core/runnables');
- const {analyzeWithAI}=await import('../src/services/ai.service.js');
- const {postAnalysisToChannel}=await import('../src/services/slack.service.js');
- const end=Object.create(SlackAIAgent.prototype);
- end.autonomousEnabled=false;let providerPosts=0;
- process.env.SLACK_PRIVATE_CHANNEL_ID='CDUMMY';
- end.groq=RunnableLambda.from(async()=>({content:'{"fitScore":90,"insights":["Fictional evidence"],"recommendations":["Manual review only"]}'}));
- end.webClient={chat:{postMessage:async message=>{assert.equal(message.channel,'CDUMMY');providerPosts++;return {ok:true};}}};
- end.dependencies={...db,doBasicResearch:async()=>[],analyzeWithAI,postAnalysisToChannel};
- const synthetic={...member,id:'UE2ESYNTH'};
- const [r1,r2]=await Promise.all([end.analyzeAndPostMember(synthetic),end.analyzeAndPostMember(synthetic)]);
- assert.equal([r1,r2].filter(Boolean).length,1);assert.equal(providerPosts,1);
- const saved=await db.getMemberById('UE2ESYNTH');assert.equal(saved.fit_score,90);assert.equal(saved.sent_to_slack,true);
+ agent.readOnly=false;
+ const deny=()=>{throw Error('Unexpected member-data access');};
+ for(const key of ['dependencies','pool','webClient','sheetsAuth','groq','queue'])Object.defineProperty(agent,key,{get:deny});
+ assert.equal(await agent.syncCRM(id,'UOPERATOR'),'consent_required');
+ assert.equal(await agent.analyzeAndPostMember({...member,id:'UE2ESYNTH'}),null);
+ assert.equal(await agent.sendDailyDigest(),false);
+ assert.equal(await db.getMemberById('UE2ESYNTH'),null);
+ const preserved=await db.getMemberById('USYNTHETIC');
+ assert.equal(preserved.fit_score,85);
+ assert.equal(preserved.crm_sync_state,'sent');
 
  }finally{await db.closeDatabase();}
 });

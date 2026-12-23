@@ -1,3 +1,4 @@
+import { isVerifiedPrivateChannel } from './private-channel.js';
 // Fixed, operator-triggered production contract checks. No member records or CRM writes.
 import {randomUUID} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
@@ -73,7 +74,7 @@ export async function checkProduction(agent, env=process.env) {
   started=performance.now();
   try {
     const channel=await agent.webClient.conversations.info({channel:env.SLACK_PRIVATE_CHANNEL_ID});
-    if(channel?.ok===true&&channel.channel?.is_private===true&&channel.channel?.is_member===true&&channel.channel?.is_ext_shared!==true)checks.privateChannel='verified';
+    if(isVerifiedPrivateChannel(channel,env.SLACK_PRIVATE_CHANNEL_ID))checks.privateChannel='verified';
   } catch {} finally{durationsMs.privateChannel=elapsedMs(started);}
   let slackStarted;
   try {

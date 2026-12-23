@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {renderDashboard,demoDashboardView} from '../src/dashboard/render.js';
 
 const src=readFileSync(new URL('../src/dashboard/assets/dashboard.js',import.meta.url),'utf8');
-function harness(response){
+function harness(response,{aggregateOnly=false}={}){
  const doc={activeElement:null,hidden:false},ids={},requests=[];
  class Element{
   constructor(id){this.id=id;this.dataset={};this.value='all';this.events={};this.hidden=false;this.disabled=false;this.open=false;this.textContent='';}
@@ -15,6 +15,7 @@ function harness(response){
  }
  for(const key of ['controls','member-rows','main','member-search','score-filter','status-filter','member-sort','reset-filter','empty-row','result-count','refresh-now','refresh-status','provider-check','check-results','check-dialog','check-cancel','check-confirm','check-summary','check-providers',...['database','groq','sheets','privateChannel','slack','email'].map(k=>'check-state-'+k)])ids[key]=new Element(key);
  ids.main.dataset={live:'true',threshold:'85'};ids['member-search'].value='';
+ if(aggregateOnly)for(const key of ['controls','member-rows','member-search','score-filter','status-filter','member-sort','reset-filter','empty-row','result-count'])delete ids[key];
  doc.getElementById=id=>ids[id];doc.querySelectorAll=()=>[];
  vm.runInNewContext(src,{document:doc,Intl,Array,Number,Boolean,String,Object,Error,AbortSignal,setInterval(){},fetch:async(path,opts)=>{requests.push({path,opts});return response();}});
  return {ids,requests,doc};
@@ -58,4 +59,13 @@ test('cooldown, durable denied claim, auth failure, uncertain delivery, malforme
   [async()=>{throw Error('timeout');},/may have started/,'caution'],
  ];
  for(const [response,pattern,state] of cases){const {ids,requests}=harness(response);ids['provider-check'].fire('click');await ids['check-confirm'].fire('click');assert.equal(requests.length,1);assert.match(ids['check-summary'].textContent,pattern);assert.equal(ids['check-results'].dataset.state,state);assert(!ids['check-state-email'].textContent.includes('<img'));assert.equal(ids['provider-check'].disabled,false);}
+});
+
+test('aggregate-only live dashboard still enables owner checks without member DOM',async()=>{
+ const checks={database:'passed',groq:'passed',sheets:'passed',privateChannel:'verified',slack:'passed',email:'accepted'};
+ const {ids,requests}=harness(async()=>({ok:true,status:200,json:async()=>({checks})}),{aggregateOnly:true});
+ assert.equal(ids['provider-check'].disabled,false);
+ assert.equal(typeof ids['refresh-now'].events.click,'function');
+ ids['provider-check'].fire('click');await ids['check-confirm'].fire('click');
+ assert.equal(requests.length,1);assert.equal(ids['check-results'].dataset.state,'success');
 });

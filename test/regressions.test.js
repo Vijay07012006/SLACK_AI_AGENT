@@ -38,37 +38,20 @@ test('XSS escaping and research allowlist block unsafe user input by default',()
   assert.equal(isPublicIPv4('8.8.8.8'),true);
   assert.equal(normalizeDomain('evil.com/path'),null);
 });
-function fakeAgent(overrides={}){
-  const a=Object.create(SlackAIAgent.prototype);const calls=[];const claimed=new Set();
-  a.autonomousEnabled=true;a.thresholds={dm:85,sales:60};
-  a.dependencies={withMemberAnalysisLock:async(_id,fn)=>fn(),getLastAnalysisTime:async()=>null,doBasicResearch:async()=>[],analyzeWithAI:async()=>valid(90),saveMemberAnalysis:async()=>1,postAnalysisToChannel:async()=>true,markAsSentToSlack:async()=>calls.push('posted'),claimAutomaticAction:async(id,kind)=>{if(claimed.has(id))return false;claimed.add(id);calls.push(['claim',kind]);return true;},markAutomaticAction:async(_id,status)=>calls.push(['status',status]),markAutoDMSent:async()=>calls.push('dm-confirmed'),...overrides};
-  a.tagSalesTeam=async()=>{calls.push('sales');return true;};a.sendAutoDM=async()=>{calls.push('dm');return true;};return {a,calls};
-}
 const member={id:'UTEST1',name:'Dummy User',email:'dummy@example.invalid'};
-test('duplicate never sends, invalid bot never analyzed',async()=>{
-  const {a,calls}=fakeAgent({getLastAnalysisTime:async()=>new Date()});
-  assert.equal(await a.analyzeAndPostMember(member),null);
-  assert.equal(await a.analyzeAndPostMember({...member,isBot:true}),null);
-  assert.deepEqual(calls,[]);
-});
-test('failed Slack post is not marked sent; successful action claim cannot be repeated',async()=>{
-  const {a,calls}=fakeAgent({postAnalysisToChannel:async()=>false});
-  await a.analyzeAndPostMember(member);
-  assert(!calls.includes('posted'));
-  assert.equal(await a.makeAutonomousDecision(member,90,1),'already_claimed');
-  assert.equal(calls.filter(x=>x==='sales').length,1);
-  assert(!calls.includes('dm'));
-});
-test('failed action marked uncertain, no automatic retry',async()=>{
-  const {a,calls}=fakeAgent();a.tagSalesTeam=async()=>false;
-  assert.equal(await a.makeAutonomousDecision(member,70,2),'uncertain');
-  assert.deepEqual(calls,[['claim','tag_sales'],['status','tag_sales_uncertain']]);
-  assert.equal(await a.makeAutonomousDecision(member,70,2),'already_claimed');
-});
-test('analysis failure causes no external side effect',async()=>{
-  const {a,calls}=fakeAgent({analyzeWithAI:async()=>{throw new Error('invalid');}});
-  await assert.rejects(()=>a.analyzeAndPostMember(member));
-  assert.deepEqual(calls,[]);
+test('legacy member entry points fail closed without touching dependencies or inputs',async()=>{
+  const a=Object.create(SlackAIAgent.prototype);
+  const deny=()=>{throw Error('member data accessed');};
+  for(const prop of ['dependencies','pool','webClient','sheetsAuth','groq','queue'])Object.defineProperty(a,prop,{get:deny});
+  a.readOnly=false;a.autonomousEnabled=true;
+  const data=new Proxy({}, {get:deny});
+  assert.equal(await a.analyzeAndPostMember(data),null);
+  assert.equal(await a.makeAutonomousDecision(data,99,1),'consent_required');
+  assert.equal(await a.sendAutoDM('UTEST1','Synthetic',99,1),false);
+  assert.equal(await a.tagSalesTeam('Synthetic',99,'dummy@example.invalid'),false);
+  assert.equal(await a.sendDailyDigest(),false);
+  assert.equal(await a.syncCRM(1,'UTEST1'),'consent_required');
+  assert.equal(await a.appendCRM(data,'UTEST1'),false);
 });
 test('CRM action buttons carry saved ID and no placeholder email button',()=>{
   const blocks=buildAnalysisBlocks(member,{...valid(70),id:42});
@@ -92,14 +75,14 @@ test('dashboard access denies missing secret and unauthorized requests',async()=
   delete env.DASHBOARD_TOKEN;assert.equal(run('').status,503);
 });
 
-test('actual dashboard route authenticates before querying and escapes synthetic member data',async()=>{
+test('actual dashboard route authenticates before querying and does not read member details',async()=>{
   const old=process.env.DASHBOARD_TOKEN;process.env.DASHBOARD_TOKEN='d'.repeat(32);
   const agent=Object.create(SlackAIAgent.prototype);
   agent.app=express();agent.thresholds={dm:85,sales:60};agent.ready=true;agent.readOnly=false;
   let connected=0,released=0,qaQueried=0,providerQueried=0;
   agent.pool={connect:async()=>{connected++;return {query:async sql=>{
     if(sql.includes('operations_qa_runs')){if(sql.includes("WHERE run_id NOT LIKE 'integration-check-%'")){qaQueried++;return {rows:[]};}assert(sql.includes("WHERE run_id LIKE 'integration-check-%' ORDER BY started_at DESC, run_id DESC LIMIT 20"));assert(!sql.includes('SELECT run_id'));assert(sql.includes('jsonb_build_object('));providerQueried++;return {rows:[{started_at:new Date(Date.now()-60000),finished_at:new Date(),results:{email:'accepted',database:'passed',privateChannel:'verified',slack:'passed',groq:'passed',sheets:'passed',providerId:'DO_NOT_EXPOSE'}}]};}
-    if(sql.includes('ORDER BY analyzed_at DESC'))return {rows:[{member_name:'<script>alert(1)</script>',member_title:'<img src=x onerror=alert(1)>',fit_score:85,analyzed_at:new Date(),member_email:'secret@example.invalid'}]};
+    assert(!/member_name|member_title|fit_score|analyzed_at|member_id/.test(sql));
     if(sql.includes('AVG'))return {rows:[{avg:'85'}]};
     if(sql.includes('GROUP BY'))return {rows:[]};
     return {rows:[{count:'1'}]};
@@ -114,7 +97,7 @@ test('actual dashboard route authenticates before querying and escapes synthetic
     assert.equal(connected,0);
     const response=await fetch(base+'/dashboard',{headers:{authorization:'Bearer '+process.env.DASHBOARD_TOKEN}});
     assert.equal(response.status,200);const html=await response.text();
-    assert(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert(html.includes('Member review is paused pending verified consent'));assert(!html.includes('member-row'));
     assert(!html.includes('<script>'));assert(!html.includes('secret@example.invalid'));assert(!html.includes('https://cdn'));
     assert(response.headers.get('content-security-policy').includes("default-src 'none'"));
     assert.equal(released,1);assert.equal(qaQueried,1);assert.equal(providerQueried,1);assert(html.includes('Latest completed integration check'));assert(html.includes('Owner integration-check history'));assert(html.includes('Completed · receipts unchecked'));assert(html.includes('Accepted · receipt unverified'));assert(!html.includes('DO_NOT_EXPOSE'));
@@ -146,26 +129,25 @@ test('remote database config enforces verified certificate; local non-TLS is exp
   assert.throws(()=>databaseConfig({...env,DB_SSL_ENABLED:'false'}));
   assert.equal(databaseConfig({DATABASE_URI:'postgresql://dummy:dummy@localhost/db',DB_SSL_ENABLED:'false'}).ssl,false);
 });
-test('synthetic team join through actual event handler saves once, posts once and never auto-DMs in dry run',async()=>{
-  const keys=['MEMBER_ANALYSIS_ENABLED','SLACK_PRIVATE_CHANNEL_ID','AUTO_DM_ENABLED'];
+test('actual member Slack entry points deny even authorized operators and enabled legacy flags',async()=>{
+  const keys=['MEMBER_ANALYSIS_ENABLED','CHANNEL_NOTIFICATIONS_ENABLED','AUTO_ENABLED','AUTO_DM_ENABLED','DIGEST_ENABLED','FOLLOW_UP_ENABLED','SLACK_PRIVATE_CHANNEL_ID','SLACK_OPERATOR_IDS','SLACK_DM_OPT_IN_USER_IDS'];
   const prev=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
-  process.env.MEMBER_ANALYSIS_ENABLED='true';process.env.SLACK_PRIVATE_CHANNEL_ID='CDUMMY';delete process.env.AUTO_DM_ENABLED;
-  const {a,calls}=fakeAgent();a.autonomousEnabled=false;
-  const handlers={};let pending;let last=null;let saved=0;let sent=0;
+  for(const key of keys)process.env[key]='true';
+  process.env.SLACK_PRIVATE_CHANNEL_ID='CDUMMY';process.env.SLACK_OPERATOR_IDS='UTEST1';process.env.SLACK_DM_OPT_IN_USER_IDS='UTEST1';
+  const a=Object.create(SlackAIAgent.prototype);a.readOnly=false;a.autonomousEnabled=true;
+  const handlers={}; const deny=()=>{throw Error('member data accessed');};
+  for(const prop of ['dependencies','pool','webClient','sheetsAuth','groq','queue'])Object.defineProperty(a,prop,{get:deny});
   a.slackApp={event:(n,h)=>handlers[n]=h,error:()=>{},command:(n,h)=>handlers[n]=h,action:(n,h)=>handlers[n]=h};
-  a.queue={add:fn=>(pending=Promise.resolve().then(fn))};
-  a.webClient={
-    users:{info:async({user})=>({ok:true,user:{id:user,real_name:'Synthetic Member',name:'dummy',profile:{email:'dummy@example.invalid',title:'Developer'}}})},
-    chat:{postMessage:async ({channel})=>{assert.equal(channel,'CDUMMY');sent++;return {ok:true};}}
-  };
-  a.dependencies.getLastAnalysisTime=async()=>last;
-  a.dependencies.saveMemberAnalysis=async (m,analysis)=>{assert.equal(m.id,'UTEST1');assert.equal(analysis.fitScore,90);last=new Date();saved++;return 42;};
-  a.dependencies.postAnalysisToChannel=postAnalysisToChannel;
   a.setupSlackEvents();
+  const data=new Proxy({}, {get:deny});const messages=[];
+  const respond=async value=>messages.push(value);
   try{
-    await handlers.team_join({event:{user:{id:'UTEST1'}}});await pending;
-    await handlers.team_join({event:{user:{id:'UTEST1'}}});await pending;
-    assert.equal(saved,1);assert.equal(sent,1);assert.deepEqual(calls,['posted']);
+    await handlers.team_join({event:data});
+    await handlers.member_joined_channel({event:data});
+    for(const text of ['UTEST1','<@UTEST1>',''])await handlers['/analyze']({command:{user_id:'UTEST1',channel_id:'CDUMMY',text},ack:async()=>{},respond,client:data});
+    for(const action of ['crm_add','ignore'])await handlers[action]({ack:async()=>{},body:{user:{id:'UTEST1'},channel:{id:'CDUMMY'},actions:[{value:'42'}]},respond});
+    assert.equal(messages.length,5);
+    for(const result of messages){assert.equal(result.response_type,'ephemeral');assert.match(result.text,/consent/i);}
   }finally{for(const k of keys){if(prev[k]===undefined)delete process.env[k];else process.env[k]=prev[k];}}
 });
 

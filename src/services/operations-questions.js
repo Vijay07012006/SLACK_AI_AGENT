@@ -1,3 +1,4 @@
+import { isVerifiedPrivateChannel } from './private-channel.js';
 import { isOperator, parseIds } from './safety.service.js';
 
 const PREFIX='[OPS-QA] ';
@@ -38,7 +39,7 @@ export async function answerOperationsQuestion(client,{userId,channelId,question
  try{
   const info=await client.conversations.info({channel:channelId});
   const c=info?.channel;
-  if(info?.ok!==true||c?.id!==channelId||c.name!=='agent-operations'||c.is_private!==true||c.is_member!==true||c.is_ext_shared!==false||c.is_shared!==false||c.is_org_shared!==false||c.is_im!==false||c.is_mpim!==false||c.is_archived!==false)return {status:'denied'};
+  if(!isVerifiedPrivateChannel(info,channelId)||c.name!=='agent-operations')return {status:'denied'};
   const history=await client.conversations.history({channel:channelId,limit:15,oldest:String(Math.floor(now/1000)-TEMPORAL_LIMIT)});
   if(history?.ok!==true)return {status:'unavailable'};
   const evidence=selectOperationsEvidence(history.messages,question,parseIds(env.SLACK_OPERATOR_IDS),now);
