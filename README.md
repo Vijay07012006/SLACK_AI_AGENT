@@ -118,3 +118,7 @@ Use `/analyze ask ...` to retrieve bounded, tagged operational notes from the ve
 ### Owner operations console
 
 The authenticated owner dashboard shows the retained aggregate count, bounded diagnostic claim totals, pending/review status and latest recorded finish. Use the labeled count filters or dropdown and keyboard-selectable claim timeline to inspect known outcomes; selection safely resets on protected live refresh while the filter persists. The separate viewer remains aggregate-only and the public demo remains fictional. [Console interaction, evidence limits and verification](docs/operations-console-ui.md).
+
+### Human-approved Operations Action Center (candidate)
+
+An owner browser session can create a fixed future-integration-check plan and explicitly approve or reject it. Approved means **not executed**; no provider call, automatic retry, arbitrary destination, member data or outreach. One UTC-day proposal, 24-hour expiry, durable concurrency/replay bounds and 30-day retention of the new table only. [Workflow, safeguards, migration and rollback](docs/operations-action-center.md).

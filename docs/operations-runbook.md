@@ -68,3 +68,5 @@ Share only synthetic demo screenshots, architecture, documented test commands, C
 For bounded public GitHub CI evidence, use only the exact command `/analyze release` in the existing verified operations channel with the existing flag enabled. See [release intelligence](release-intelligence.md); no automatic polling or deployment is performed.
 
 The private exact command `/analyze triage` reads the existing bounded ledger in manual mode and returns ranked manual review recommendations, never a new diagnostic or automated retry. See [incident triage](incident-triage.md).
+
+The owner browser [Action Center](operations-action-center.md) records only a fixed manual future-check plan and explicit approval/rejection. Approval cannot run the existing diagnostic, send a notification or verify recipient receipt. Follow the existing separate confirmation and provider budget for any future check. The additive table is initialized under the existing manual-mode migration lock; keep it on rollback and do not drop production data.

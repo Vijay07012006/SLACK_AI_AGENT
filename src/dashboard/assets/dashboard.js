@@ -15,13 +15,13 @@
  reset.addEventListener('click',()=>{q.value='';f.value='all';status.value='all';sort.value='recent';apply();q.focus();});apply();}
  if(root.dataset.live!=='true')return;
  const refreshButton=document.getElementById('refresh-now'), refreshStatus=document.getElementById('refresh-status');
- const checkButton=document.getElementById('provider-check'),checkResults=document.getElementById('check-results');let refreshing=false,sessionEnding=false,visibilityEpoch=0;
+ const checkButton=document.getElementById('provider-check'),checkResults=document.getElementById('check-results');let refreshing=false,sessionEnding=false,visibilityEpoch=0;let clearActionCenter=()=>{};
  // Never follow a server-provided redirect destination. In a cookie-authenticated
  // dashboard all expired auth paths go to one fixed same-origin sign-in route.
  function lockSession(destination='/login'){
   if(root.dataset.session!=='true')return false;
   if(sessionEnding)return true;
-  sessionEnding=true;root.hidden=true;refreshButton.disabled=true;checkButton.disabled=true;
+  sessionEnding=true;root.hidden=true;clearActionCenter();refreshButton.disabled=true;checkButton.disabled=true;
   // Only fixed local destinations. Never use a Location response header.
   location.replace(destination==='/dashboard'?'/dashboard':'/login');return true;
  }
@@ -105,7 +105,7 @@
    for(const sel of selectors)document.querySelector(sel).replaceWith(document.importNode(next.querySelector(sel),true));
    for(const button of buttons){const match=newBuckets.find(x=>x.dataset.filter===button.dataset.filter);if(match)button.replaceChildren(...Array.from(match.childNodes).map(x=>document.importNode(x,true)));}
    if(hasMemberUI){for(const old of b.querySelectorAll('.member-row'))old.remove();for(const row of newRows.querySelectorAll('.member-row'))b.insertBefore(document.importNode(row,true),empty);
-   rows=getRows();apply();}bindHistoryControls();applyHistoryFilter();if(focusWasInHistory&&!historyFilter?.disabled)historyFilter.focus();refreshStatus.textContent='Live data refreshed successfully.';if(root.dataset.session==='true')root.hidden=false;
+   rows=getRows();apply();}bindHistoryControls();applyHistoryFilter();if(focusWasInHistory&&!historyFilter?.disabled)historyFilter.focus();refreshStatus.textContent='Live data refreshed successfully.';if(root.dataset.session==='true')root.hidden=false;void loadActions();
   }catch{
    if(epoch!==visibilityEpoch||sessionEnding)return;
    // A cookie session must not retain the protected view if the refreshing
@@ -118,8 +118,101 @@
  if(root.dataset.session==='true'){
   // Hide before another tab can change the shared cookie. A foreground
   // revalidation must be newer than any request pending when the tab hid.
-  document.addEventListener?.('visibilitychange',()=>{visibilityEpoch++;root.hidden=true;if(!document.hidden)void refresh();});
-  if(typeof window!=='undefined')window.addEventListener('pageshow',event=>{if(event.persisted){visibilityEpoch++;root.hidden=true;void refresh();}});
+  document.addEventListener?.('visibilitychange',()=>{visibilityEpoch++;root.hidden=true;clearActionCenter();if(!document.hidden)void refresh();});
+  if(typeof window!=='undefined')window.addEventListener('pageshow',event=>{if(event.persisted){visibilityEpoch++;root.hidden=true;clearActionCenter();void refresh();}});
+ }
+ // Owner-only action registry. Session authority is checked on every GET/POST.
+ // No raw HTML is inserted, and the only mutation paths are fixed local enum
+ // operations and an exact validated UTC calendar day.
+ const actions=document.getElementById('action-center');
+ let loadActions=()=>{};
+ if(actions&&root.dataset.session==='true'&&root.dataset.dashboardRole==='owner'){
+  const propose=document.getElementById('action-propose'),reload=document.getElementById('action-refresh'),actionStatus=document.getElementById('action-status'),list=document.getElementById('action-list');
+  const actionDialog=document.getElementById('action-dialog'),actionCancel=document.getElementById('action-cancel'),actionConfirm=document.getElementById('action-confirm'),description=document.getElementById('action-dialog-description');
+  let snapshot=null,selected=null,loading=false,mutating=false,revision=0,previousFocus=null;
+  const statuses=new Set(['pending','approved','rejected','expired']);
+  const labels={pending:'Pending approval',approved:'Approved plan · not executed',rejected:'Rejected · not executed',expired:'Expired · not executed'};
+  const validDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&value>='2000-01-01'&&value<='9999-12-31'&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
+  const validTime=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)&&Number.isFinite(Date.parse(value));
+  const displayTime=value=>new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'}).format(new Date(value))+' IST';
+  function element(tag,text,className){const e=document.createElement(tag);e.textContent=text;if(className)e.className=className;return e;}
+  function clearActions(message){snapshot=null;selected=null;list.replaceChildren();propose.disabled=true;actionStatus.textContent=message;if(actionDialog.open)actionDialog.close();}
+  clearActionCenter=()=>{revision++;clearActions('Revalidating owner access…');};
+  function targetValid(target){
+   if(!snapshot||!target||!validDay(target.day))return false;
+   if(target.operation==='propose')return target.day===snapshot.today&&!snapshot.proposals.some(p=>p.day===snapshot.today||p.state==='pending');
+   return ['approve','reject'].includes(target.operation)&&snapshot.proposals.some(p=>p.day===target.day&&p.state==='pending');
+  }
+  function choose(target,source){if(loading||mutating||!targetValid(target)||actionDialog.open)return;selected=target;previousFocus=source;description.textContent=(target.operation==='propose'?'Create a pending plan for ':target.operation==='approve'?'Approve the proposed plan for ':'Reject the proposed plan for ')+target.day+' UTC. This records your choice only. No integration check, notification or provider request is made.';actionDialog.showModal();actionCancel.focus();}
+  function paint(data,message){
+   snapshot=data;
+   if(selected&&!targetValid(selected)){selected=null;if(actionDialog.open)actionDialog.close();}
+   list.replaceChildren();
+   propose.disabled=loading||mutating||!targetValid({day:data.today,operation:'propose'});
+   if(data.proposals.length===0)list.append(element('p','No proposals recorded.','history-empty'));
+   for(const item of data.proposals){
+    const row=element('article','','action-row'),text=element('div','','action-row-text');
+    text.append(element('strong','Future integration check · '+item.day+' UTC'),element('p','Created '+displayTime(item.createdAt)+' · Expires '+displayTime(item.expiresAt),'muted'));
+    const badge=element('span',labels[item.state],'check-badge');badge.dataset.tone=item.state==='pending'?'caution':item.state==='approved'?'success':'neutral';
+    row.append(text,badge);
+    if(item.state==='pending'){
+     const group=element('div','','action-decisions');
+     for(const [operation,label] of [['approve','Approve plan'],['reject','Reject plan']]){
+      const button=element('button',label,operation==='approve'?'check-primary':'reset');button.type='button';button.disabled=loading||mutating;
+      button.addEventListener('click',()=>choose({day:item.day,operation},button));group.append(button);
+     }row.append(group);
+    }list.append(row);
+   }
+   if(message)actionStatus.textContent=message;
+  }
+  function validate(data){
+   if(!validDay(data?.today)||!Array.isArray(data.proposals)||data.proposals.length>30||new Set(data.proposals.map(p=>p?.day)).size!==data.proposals.length||data.proposals.some(p=>!validDay(p?.day)||p.day>data.today||!statuses.has(p.state)||!validTime(p.createdAt)||!validTime(p.expiresAt)||p.expiresAt<p.createdAt))return null;
+   if(data.proposals.filter(p=>p.state==='pending').length>1)return null;return data;
+  }
+  function locked(response){
+   if(authExpired(response))return lockSession();
+   if(response.status===403)return lockSession('/dashboard');
+   if(response.status===503&&!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??''))return lockSession('/dashboard');
+   return false;
+  }
+  loadActions=async(message)=>{
+   if(loading||mutating||document.hidden||sessionEnding)return;
+   loading=true;reload.disabled=true;propose.disabled=true;const version=++revision,epoch=visibilityEpoch;
+   try{
+    const response=await fetch('/ops/actions',{cache:'no-store',credentials:'same-origin',redirect:'manual',signal:AbortSignal.timeout(12000)});
+    if(version!==revision||epoch!==visibilityEpoch||sessionEnding)return;
+    if(locked(response))return;
+    if(!response.ok||response.redirected||response.url!==location.origin+'/ops/actions'||!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??''))throw Error('Unavailable');
+    const raw=await response.text();if(raw.length>16384)throw Error('Unexpected data');
+    const data=validate(JSON.parse(raw));if(!data)throw Error('Unexpected data');
+    if(epoch!==visibilityEpoch||sessionEnding)return;
+    loading=false;paint(data,message??'Recorded proposals updated. No execution is scheduled.');
+   }catch{if(epoch===visibilityEpoch&&!sessionEnding)clearActions('Action Center unavailable. Verify service readiness; no action was taken.');}
+   finally{loading=false;reload.disabled=false;if(!sessionEnding&&epoch!==visibilityEpoch&&!document.hidden)void loadActions();}
+  };
+  propose.addEventListener('click',()=>{if(snapshot)choose({day:snapshot.today,operation:'propose'},propose);});
+  reload.addEventListener('click',()=>void loadActions());
+  actionCancel.addEventListener('click',()=>actionDialog.close());
+  actionDialog.addEventListener('close',()=>{selected=null;if(previousFocus?.isConnected)previousFocus.focus();else reload.focus();});
+  actionConfirm.addEventListener('click',async()=>{
+   const target=selected;if(loading||mutating||sessionEnding||!actionDialog.open||!targetValid(target))return;
+   mutating=true;revision++;actionConfirm.disabled=true;propose.disabled=true;reload.disabled=true;list.querySelectorAll('button').forEach(button=>button.disabled=true);actionDialog.close();
+   const epoch=visibilityEpoch;let message='Decision not confirmed. Refresh records before deciding again.';
+   try{
+    const path='/ops/actions/'+target.day+'/'+target.operation;
+    const response=await fetch(path,{method:'POST',headers:{'X-Agent-Action':'review'},credentials:'same-origin',redirect:'manual',signal:AbortSignal.timeout(12000)});
+    if(epoch!==visibilityEpoch||sessionEnding)return;
+    if(locked(response))return;
+    if(response.redirected||response.url!==location.origin+path||!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??''))throw Error('Unexpected response');
+    const raw=await response.text();if(raw.length>1024)throw Error('Unexpected response');
+    const result=JSON.parse(raw);
+    if(response.ok&&statuses.has(result?.status))message=labels[result.status]+'. No execution was scheduled.';
+    else if(response.status===409)message='Plan changed, expired or is unavailable for this decision. Review current records.';
+    else if(response.status===429)message='Action cooldown active. Review current records before another decision.';
+   }catch{}
+   finally{mutating=false;actionConfirm.disabled=false;reload.disabled=false;if(!sessionEnding&&!document.hidden)void loadActions(message);}
+  });
+  void loadActions();
  }
  const dialog=document.getElementById('check-dialog'),cancel=document.getElementById('check-cancel'),confirm=document.getElementById('check-confirm');
  const summary=document.getElementById('check-summary'),providerList=document.getElementById('check-providers');

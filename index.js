@@ -12,6 +12,7 @@ import { checkProduction } from './src/services/production-check.js';
 import { checkSlackHistoryScope } from './src/services/slack-scope-check.js';
 import { pathToFileURL } from 'node:url';
 import { isOperator, dashboardMutationGuard } from './src/services/safety.service.js';
+import { registerOperationsActions } from './src/services/operations-actions.js';
 import { createDashboardSessionStore } from './src/services/dashboard-sessions.js';
 import { registerDashboardSessionRoutes, sessionDashboardAuth, sessionMutationOrigin } from './src/services/dashboard-http-auth.js';
 import 'express-async-errors';
@@ -229,6 +230,7 @@ export class SlackAIAgent {
     const sessionStore=this.dashboardSessionStore??createDashboardSessionStore(this.pool);
     registerDashboardSessionRoutes(this.app,sessionStore,express.urlencoded({extended:false,limit:"6kb",parameterLimit:2}));
     const auth=(allowViewer=false)=>sessionDashboardAuth(sessionStore,process.env,{allowViewer});
+    registerOperationsActions(this.app,this,auth(),sessionMutationOrigin());
     this.app.get("/demo",(_req,res)=>process.env.DEMO_ENABLED==="true"?dashboardHeaders(res).send(renderDashboard(demoDashboardView())):res.sendStatus(404));
 
     // Health check
