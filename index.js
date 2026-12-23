@@ -1,3 +1,4 @@
+import { observabilityFor,observeOwnerMutation,observeCommandResult } from './src/services/observability.js';
 import { isVerifiedPrivateChannel } from './src/services/private-channel.js';
 import { readIntegrationHistory } from './src/dashboard/integration-history.js';
 import { buildSecurityCenterStatus } from './src/dashboard/security-center.js';
@@ -140,6 +141,7 @@ export class SlackAIAgent {
   async syncCRM(){ return 'consent_required'; }
 
   setupSlackEvents() {
+    observabilityFor(this);
     // Acknowledge old subscribed event types without inspecting event payloads,
     // looking up profiles, queueing work, or persisting any member information.
     this.slackApp.event("team_join", async () => {});
@@ -154,59 +156,71 @@ export class SlackAIAgent {
       await ack();
       const say = message => respond({...typeof message === "string" ? {text:message} : message,response_type:"ephemeral",unfurl_links:false,unfurl_media:false});
       if (this.stopping || !isOperator(command.user_id, command.channel_id)) { await say("Not authorized for private operations."); return; }
+      // Only fixed command labels and normalized outcome enums are captured.
+      // Unauthorized initial gate and fresh channel denials never count.
+      const reply=async(label,started,status,message)=>{
+        try{await say(message);observeCommandResult(this,label,status,started);}
+        catch(error){observeCommandResult(this,label,status,started,{replyFailed:true});throw error;}
+      };
       try {
         const text = (command.text || "").trim();
         // Status-only bounded ledger review; no provider check or mutation.
         if (/^triage(?:\s|$)/i.test(text)) {
+          const started=performance.now();
           const result=await incidentTriage(this,{userId:command.user_id,channelId:command.channel_id,text});
-          await say(incidentTriageResponse(result));
+          await reply('slack_triage',started,result.status,incidentTriageResponse(result));
           return;
         }
         // Fixed public repository release evidence; never an arbitrary URL.
         if (/^release(?:\s|$)/i.test(text)) {
+          const started=performance.now();
           const result=await releaseIntelligence(this.webClient,{userId:command.user_id,channelId:command.channel_id,text,ready:this.ready,stopping:this.stopping});
-          await say(releaseIntelligenceResponse(result));
+          await reply('slack_release',started,result.status,releaseIntelligenceResponse(result));
           return;
         }
         // Explicit model-assisted ordering of fixed public guide evidence.
         if (/^knowledge(?:\s|$)/i.test(text)) {
+          const started=performance.now();
           const result=await projectKnowledge(this,{userId:command.user_id,channelId:command.channel_id,question:text.slice(9).trim()});
-          await say(projectKnowledgeResponse(result));
+          await reply('slack_knowledge',started,result.status,projectKnowledgeResponse(result));
           return;
         }
         // Reviewed, pinned public project guide; never execute user text.
         if (/^guide(?:\s|$)/i.test(text)) {
+          const started=performance.now();
           const result=await projectGuide(this,{userId:command.user_id,channelId:command.channel_id,question:text.slice(5).trim()});
-          await say(projectGuideResponse(result));
+          await reply('slack_guide',started,result.status,projectGuideResponse(result));
           return;
         }
         // Curated public project docs, distinct from private Slack-note retrieval.
         // Same existing authorization and scope; separate process-local cooldown.
         if (/^docs(?:\s|$)/i.test(text)) {
-          if (process.env.OPERATIONS_QA_ENABLED !== 'true') { await say(projectDocsResponse({status:'denied'})); return; }
-          if (!this.ready || this.stopping) { await say(projectDocsResponse({status:'unavailable'})); return; }
+          const started=performance.now();
+          if (process.env.OPERATIONS_QA_ENABLED !== 'true') { await reply('slack_docs',started,'denied',projectDocsResponse({status:'denied'})); return; }
+          if (!this.ready || this.stopping) { await reply('slack_docs',started,'unavailable',projectDocsResponse({status:'unavailable'})); return; }
           if (this.projectDocsInFlight || Date.now()-(this.lastProjectDocsAt??0)<60000) {
-            await say("Project documentation cooldown: try again in one minute."); return;
+            await reply('slack_docs',started,'cooldown',"Project documentation cooldown: try again in one minute."); return;
           }
           this.projectDocsInFlight=true; this.lastProjectDocsAt=Date.now();
           try {
             const result=await answerProjectDocs(this.webClient,{userId:command.user_id,channelId:command.channel_id,question:text.slice(4).trim()});
-            await say(projectDocsResponse(result));
+            await reply('slack_docs',started,result.status,projectDocsResponse(result));
           } finally { this.projectDocsInFlight=false; }
           return;
         }
 
         // Explicit operational evidence lookup; no member writes, model call or broadcast.
         if (/^ask(?:\s|$)/i.test(text)) {
-          if (process.env.OPERATIONS_QA_ENABLED !== 'true') { await say(operationsQAResponse({status:'denied'})); return; }
-          if (!this.ready || this.stopping) { await say(operationsQAResponse({status:'unavailable'})); return; }
+          const started=performance.now();
+          if (process.env.OPERATIONS_QA_ENABLED !== 'true') { await reply('slack_ask',started,'denied',operationsQAResponse({status:'denied'})); return; }
+          if (!this.ready || this.stopping) { await reply('slack_ask',started,'unavailable',operationsQAResponse({status:'unavailable'})); return; }
           if (this.operationsQAInFlight || Date.now()-(this.lastOperationsQAAt??0)<60000) {
-            await say("Operational Q&A cooldown: try again in one minute."); return;
+            await reply('slack_ask',started,'cooldown',"Operational Q&A cooldown: try again in one minute."); return;
           }
           this.operationsQAInFlight=true; this.lastOperationsQAAt=Date.now();
           try {
             const result=await answerOperationsQuestion(this.webClient,{userId:command.user_id,channelId:command.channel_id,question:text.slice(3).trim()});
-            await say(operationsQAResponse(result));
+            await reply('slack_ask',started,result.status,operationsQAResponse(result));
           } finally { this.operationsQAInFlight=false; }
           return;
         }
@@ -233,6 +247,7 @@ export class SlackAIAgent {
   }
 
   setupExpress() {
+    observabilityFor(this);
     this.app.disable("x-powered-by");
     registerDashboardAssets(this.app);
     const sessionStore=this.dashboardSessionStore??createDashboardSessionStore(this.pool);
@@ -259,7 +274,7 @@ export class SlackAIAgent {
     this.app.get('/status',auth(),(_req,res)=>res.json({ready:!!this.ready&&!this.stopping,mode:this.readOnly?'production_read_only':this.autonomousEnabled?'automatic_configured':'manual',slackSocket:this.slackConnected===true,privateChannelVerified:this.privateChannelVerified===true,queue:{waiting:Number(this.queue?.size)||0,running:Number(this.queue?.pending)||0,limit:this.maxQueue??100},metrics:this.metrics??{queued:0,completed:0,rejected:0,failed:0}}));
 
     // Operator-triggered provider check. No arbitrary message, recipients or records.
-    this.app.post('/ops/self-test',sessionMutationOrigin(),auth(),dashboardMutationGuard,async(req,res)=>{
+    this.app.post('/ops/self-test',sessionMutationOrigin(),auth(),dashboardMutationGuard,observeOwnerMutation(this,'integration_check'),async(req,res)=>{
       if(!this.ready||this.stopping)return res.status(503).json({status:'not_ready'});
       if(this.checkRunning||Date.now()-(this.lastCheckAt??0)<300000)return res.status(429).json({status:'cooldown'});
       this.checkRunning=true;this.lastCheckAt=Date.now();
@@ -290,7 +305,7 @@ export class SlackAIAgent {
         const providerHistory=!this.readOnly&&this.ready?await readIntegrationHistory(client):null;
         await client.query('COMMIT');
         const securityStatus=buildSecurityCenterStatus(this,process.env,{dashboardReadSucceeded:true});
-        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected,securityStatus}));
+        dashboardHeaders(res,true,req.dashboardSession===true).send(renderDashboard({sessionAuthenticated:req.dashboardSession===true,totalCount,lastUpdated,autoEnabled:this.autonomousEnabled,readOnly:this.readOnly,ready:this.ready,metrics:this.metrics,qa,providerHistory,privateChannelVerified:this.privateChannelVerified,slackConnected:this.slackConnected,securityStatus,observability:req.dashboardSession===true?observabilityFor(this).snapshot():null}));
       } catch (error) {
         if(client)try{await client.query('ROLLBACK');}catch{}
         res.status(500).send('Dashboard unavailable');

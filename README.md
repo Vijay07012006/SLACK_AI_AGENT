@@ -130,3 +130,7 @@ A separate explicit owner execution confirmation creates one durable, lease-fenc
 ### Phase 2: constrained AI-grounded public knowledge (candidate)
 
 `/analyze knowledge <question>` retrieves an approved public guide topic and optionally uses the existing Groq model to order every reviewed evidence sentence. No raw question or Slack/private/member data is sent to the model, no arbitrary model text is rendered, and no tools, actions or database writes occur. Invalid or unavailable model output receives a clearly labeled deterministic fallback; `/analyze guide` remains model-free. [Evidence, scope, provider budget and verification](docs/project-knowledge.md).
+
+### Phase 3: Observability & Incident Center (candidate)
+
+Owner-only bounded process-local 15/60-minute activity, latency and outcome summaries, plus actual historical diagnostic elapsed-time evidence and fixed manual incident review. No request content, member identifiers, exporter, new query/storage, provider probe or paid service. [Metric definitions and verification](docs/observability-incident-center.md).
