@@ -20,6 +20,57 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  const server=legacyAgent.app.listen(0,'127.0.0.1');
  try{await new Promise(r=>server.once('listening',r));const response=await fetch('http://127.0.0.1:'+server.address().port+'/dashboard',{headers:{authorization:'Bearer '+process.env.DASHBOARD_TOKEN}});assert.equal(response.status,200);assert.doesNotMatch(await response.text(),/Synthetic legacy/);assert.equal((await p.query("SELECT COUNT(*) AS count FROM information_schema.columns WHERE table_name='member_analyses' AND column_name='crm_sync_state'")).rows[0].count,'0');}finally{await new Promise(r=>server.close(r));delete process.env.DASHBOARD_TOKEN;}
  await Promise.all([db.initDatabase(),db.initDatabase()]);
+ // Dedicated display-preference namespace and ordinary-role RLS proof.
+ {
+  const {createWorkspacePreferenceStore,verifiedWorkspaceNamespace}=await import('../src/services/workspace-preferences.js');
+  const meta=id=>({ok:true,channel:{id,is_private:true,is_member:true,is_ext_shared:false,is_shared:false,is_org_shared:false,is_im:false,is_mpim:false,is_archived:false}});
+  const scopeA=verifiedWorkspaceNamespace(meta('CFIXTUREA'),'CFIXTUREA'),scopeB=verifiedWorkspaceNamespace(meta('GFIXTUREB'),'GFIXTUREB'),scopeC=verifiedWorkspaceNamespace(meta('CFIXTUREC'),'CFIXTUREC');
+  const store=createWorkspacePreferenceStore(p),compact={observationMinutes:15,density:'compact'},comfortable={observationMinutes:60,density:'comfortable'};
+  assert.equal((await p.query('SELECT COUNT(*) AS count FROM public.workspace_preferences')).rows[0].count,'0');
+  assert.deepEqual(await store.get(scopeA),{...comfortable,saved:false});
+  assert.deepEqual(await store.get(scopeB),{...comfortable,saved:false});
+  assert.equal((await p.query('SELECT COUNT(*) AS count FROM public.workspace_preferences')).rows[0].count,'0');
+  await Promise.all(Array.from({length:12},()=>store.save(scopeA,compact)));
+  await store.save(scopeB,comfortable);
+  assert.deepEqual(await store.get(scopeA),{...compact,saved:true});
+  assert.deepEqual(await store.get(scopeB),{...comfortable,saved:true});
+  assert.equal((await p.query('SELECT COUNT(*) AS count FROM public.workspace_preferences')).rows[0].count,'2');
+  assert.equal((await p.query('SELECT COUNT(*) AS count FROM member_analyses')).rows[0].count,'1');
+  // This database is explicitly disposable and local, as checked above.
+  // Exercise an ordinary non-superuser, non-BYPASSRLS role: no changes to a
+  // production role. Random role name prevents collision with concurrent CI.
+  const role='workspace_lab_'+randomUUID().replaceAll('-','');
+  const client=await p.connect();
+  try{
+   await client.query('CREATE ROLE '+role+' NOLOGIN NOSUPERUSER NOBYPASSRLS');
+   await client.query('GRANT USAGE ON SCHEMA public TO '+role);
+   await client.query('GRANT SELECT,INSERT,UPDATE ON public.workspace_preferences TO '+role);
+   await client.query('SET ROLE '+role);
+   assert.deepEqual((await client.query("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user")).rows,[{rolsuper:false,rolbypassrls:false}]);
+   assert.equal((await client.query('SELECT COUNT(*) AS count FROM public.workspace_preferences')).rows[0].count,'0');
+   await client.query('BEGIN');
+   await client.query("SELECT set_config('slack_agent.workspace_namespace',$1,true)",[scopeA]);
+   assert.deepEqual((await client.query('SELECT observation_minutes,density FROM public.workspace_preferences')).rows,[{observation_minutes:15,density:'compact'}]);
+   assert.equal((await client.query('UPDATE public.workspace_preferences SET observation_minutes=15 WHERE namespace=$1',[scopeB])).rowCount,0);
+   await assert.rejects(client.query("INSERT INTO public.workspace_preferences(namespace,observation_minutes,density) VALUES($1,60,'comfortable')",[scopeC]),error=>error.code==='42501');
+   await client.query('ROLLBACK');
+   assert.equal((await client.query('SELECT COUNT(*) AS count FROM public.workspace_preferences')).rows[0].count,'0');
+   await client.query('BEGIN');
+   await client.query("SELECT set_config('slack_agent.workspace_namespace',$1,true)",[scopeB]);
+   assert.deepEqual((await client.query('SELECT observation_minutes,density FROM public.workspace_preferences')).rows,[{observation_minutes:60,density:'comfortable'}]);
+   await client.query('COMMIT');
+   assert.equal((await client.query('SELECT COUNT(*) AS count FROM public.workspace_preferences')).rows[0].count,'0');
+  }finally{
+   await client.query('ROLLBACK').catch(()=>{});await client.query('RESET ROLE').catch(()=>{});
+   await client.query('REVOKE ALL ON TABLE public.workspace_preferences FROM '+role).catch(()=>{});
+   await client.query('REVOKE USAGE ON SCHEMA public FROM '+role).catch(()=>{});
+   await client.query('DROP ROLE IF EXISTS '+role).catch(()=>{});
+   client.release();
+  }
+  assert.deepEqual(await store.get(scopeA),{...compact,saved:true});
+  assert.deepEqual(await store.get(scopeB),{...comfortable,saved:true});
+ }
+
  // Actual additive Action Center migration and durable decision fences: no
  // provider calls, one fixed kind/day, replay and contradictory decisions.
  {
