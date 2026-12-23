@@ -10,6 +10,7 @@ import { initWorkspacePreferences } from './src/services/workspace-preferences.j
 import { initTenantAccess } from './src/services/tenant-access.js';
 import { initGithubReleaseEvents } from './src/services/github-release-events.js';
 import { initWorkflowRuns } from './src/services/workflow-engine.js';
+import { initWorkflowTemplates } from './src/services/workflow-templates.js';
 import { initDashboardSessions } from './src/services/dashboard-sessions.js';
 
 dotenv.config();
@@ -92,6 +93,7 @@ export async function initDatabase() {
     await initTenantAccess(client);
     await initGithubReleaseEvents(client);
     await initWorkflowRuns(client);
+    await initWorkflowTemplates(client);
     await client.query('COMMIT');
     logger.info('Database schema initialized and migrated');
   } catch (error) {

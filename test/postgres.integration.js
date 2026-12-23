@@ -255,6 +255,45 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
   assert.equal(capped.filter(x=>x.status==='created').length,10);assert.equal(capped.filter(x=>x.status==='capacity').length,2);
   assert.equal((await store.list(b)).length,10);assert.equal((await p.query('SELECT count(*)::int AS n FROM public.member_analyses')).rows[0].n,1);
  }
+ // Reusable visual workflow templates are isolated and versioned; saved
+ // designs never rewrite existing approved/run definitions.
+ {
+  const {createWorkflowTemplateStore}=await import('../src/services/workflow-templates.js');
+  const {createWorkflowStore,executeWorkflow}=await import('../src/services/workflow-engine.js');
+  const {randomBytes}=await import('node:crypto');
+  const a=randomBytes(32).toString('hex'),b=randomBytes(32).toString('hex'),store=createWorkflowTemplateStore(p),runs=createWorkflowStore(p);
+  const id=randomUUID(),steps=['database','recorded_diagnostics','release_evidence'],first={id,expectedVersion:null,steps};
+  const saved=await Promise.all(Array.from({length:5},()=>store.save(a,first)));
+  assert.equal(saved.filter(r=>r.status==='created').length,1);assert.equal(saved.filter(r=>r.status==='existing').length,4);
+  const original=(await store.list(a))[0];assert.deepEqual(original.steps,steps);assert.equal(original.version,0);
+  assert.equal((await store.save(a,{...first,steps:['database']})).status,'conflict');
+  assert.equal((await store.save(b,first)).status,'capacity_or_conflict');assert.deepEqual(await store.list(b),[]);
+  assert.equal((await store.save(b,{id,expectedVersion:0,steps:['database']})).status,'conflict');
+  const runId=randomUUID();await runs.propose(a,{id:runId,steps:original.steps,dueAt:null});
+  const edits=await Promise.all([store.save(a,{id,expectedVersion:0,steps:['database']}),store.save(a,{id,expectedVersion:0,steps:['database','release_evidence']})]);
+  assert.equal(edits.filter(r=>r.status==='updated').length,1);assert.equal(edits.filter(r=>r.status==='conflict').length,1);
+  assert.equal((await store.list(a))[0].version,1);assert.deepEqual((await runs.get(a,runId)).steps,steps);
+  assert.equal((await store.archive(b,{id,expectedVersion:1})).status,'conflict');
+  assert.equal((await store.archive(a,{id,expectedVersion:0})).status,'conflict');
+  assert.equal((await store.archive(a,{id,expectedVersion:1})).status,'archived');assert.deepEqual(await store.list(a),[]);
+  assert.equal((await store.save(a,{id,expectedVersion:2,steps:['database']})).status,'conflict');
+  await runs.transition(a,runId,0,'approve');await runs.transition(a,runId,1,'confirm');
+  const actualOrder=[];const executed=await executeWorkflow(runs,{pool:p},a,runId,2,{scopeNow:()=>a,evaluate:async step=>{actualOrder.push(step);return step==='database'?'passed':step==='recorded_diagnostics'?'recent':'not_configured';}});
+  assert.equal(executed.run.state,'completed');assert.deepEqual(actualOrder,steps);assert.deepEqual(executed.run.results,['passed','recent','not_configured']);
+  const templates=await Promise.all(Array.from({length:12},()=>store.save(b,{id:randomUUID(),expectedVersion:null,steps:['database']})));
+  assert.equal(templates.filter(r=>r.status==='created').length,10);assert.equal(templates.filter(r=>r.status==='capacity').length,2);
+  // Ordinary RLS role cannot read/alter another namespace, even with grants.
+  const role='template_lab_'+randomUUID().replaceAll('-',''),c=await p.connect();
+  try{
+   await c.query('CREATE ROLE '+role+' NOLOGIN NOSUPERUSER NOBYPASSRLS');
+   await c.query('GRANT USAGE ON SCHEMA public TO '+role);await c.query('GRANT SELECT,UPDATE ON public.workspace_workflow_templates TO '+role);
+   await c.query('SET ROLE '+role);assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_workflow_templates')).rows[0].n,0);
+   await c.query('BEGIN');await c.query("SELECT set_config('slack_agent.workflow_template_namespace',$1,true)",[b]);
+   assert.equal((await c.query('SELECT count(*)::int AS n FROM public.workspace_workflow_templates')).rows[0].n,10);
+   assert.equal((await c.query('UPDATE public.workspace_workflow_templates SET version=version+1 WHERE template_id=$1',[id])).rowCount,0);await c.query('COMMIT');
+  }finally{await c.query('ROLLBACK').catch(()=>{});await c.query('RESET ROLE').catch(()=>{});await c.query('REVOKE ALL ON public.workspace_workflow_templates FROM '+role).catch(()=>{});await c.query('REVOKE USAGE ON SCHEMA public FROM '+role).catch(()=>{});await c.query('DROP ROLE IF EXISTS '+role).catch(()=>{});c.release();}
+  assert.equal((await p.query('SELECT count(*)::int AS n FROM public.member_analyses')).rows[0].n,1);
+ }
  // Dedicated display-preference namespace and ordinary-role RLS proof.
  {
   const {createWorkspacePreferenceStore,verifiedWorkspaceNamespace}=await import('../src/services/workspace-preferences.js');

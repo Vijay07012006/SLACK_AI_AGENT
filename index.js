@@ -1,3 +1,4 @@
+import {registerWorkflowTemplateRoutes} from './src/services/workflow-templates.js';
 import {registerWorkflowRoutes} from './src/services/workflow-engine.js';
 import {registerGithubReleaseWebhook,githubReleaseScope,readGithubReleaseEvidence,releaseEventConfig} from './src/services/github-release-events.js';
 import {createOptionalTenantRuntime,tenantAccessStatus} from './src/services/slack-tenant-identity.js';
@@ -270,6 +271,7 @@ export class SlackAIAgent {
     const workspacePreferencesAvailable=registerWorkspacePreferences(this.app,this,auth(),express.json({limit:'512b',strict:true}));
     registerGithubReleaseWebhook(this.app,this,express.raw({type:'application/json',limit:'256kb',inflate:false}));
     const workflowsAvailable=registerWorkflowRoutes(this.app,this,auth(),express.json({limit:'1kb',strict:true}));
+    registerWorkflowTemplateRoutes(this.app,this,auth(),express.json({limit:'1kb',strict:true}));
     this.app.get("/demo",(_req,res)=>process.env.DEMO_ENABLED==="true"?dashboardHeaders(res).send(renderDashboard(demoDashboardView())):res.sendStatus(404));
 
     // Health check
