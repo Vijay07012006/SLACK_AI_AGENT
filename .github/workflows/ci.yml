@@ -54,6 +54,10 @@ jobs:
         run: node --test test/tenant-lifecycle.integration.js
         env:
           SLACK_AGENT_TEST_DATABASE_URI: postgresql://pgtest:ci-local-test-only@127.0.0.1:55447/slack_agent_test_ci
+      - name: Verify isolated tenant execution intents
+        run: node --test test/tenant-execution-intent.integration.js
+        env:
+          SLACK_AGENT_TEST_DATABASE_URI: postgresql://pgtest:ci-local-test-only@127.0.0.1:55447/slack_agent_test_ci
       - name: Create second dedicated synthetic-worker database
         run: |
           node --input-type=module -e 'import pg from "pg"; const c=new pg.Client({connectionString:process.env.SLACK_AGENT_TEST_DATABASE_URI}); await c.connect(); try { await c.query("CREATE DATABASE slack_agent_test_worker_ci") } finally { await c.end() }'

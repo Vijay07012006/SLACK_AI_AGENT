@@ -1,3 +1,4 @@
+import {initTenantExecutionIntents} from './src/services/tenant-execution-intents.js';
 import {initTenantMigrationReceipts} from './src/services/tenant-migration-receipts.js';
 import {initTenantProviderEvidence} from './src/services/tenant-provider-evidence.js';
 import {initTenantWorkflows} from './src/services/tenant-workflows.js';
@@ -103,6 +104,7 @@ export async function initDatabase() {
     await initTenantPreferences(client);
     await initTenantSessions(client);
     await initTenantWorkflows(client);
+    await initTenantExecutionIntents(client);
     await initTenantMigrationReceipts(client);
     await initTenantProviderEvidence(client);
     await initGithubReleaseEvents(client);
