@@ -7,7 +7,7 @@ import {validWorkflowDefinition,WORKFLOW_VERSION} from './workflow-engine.js';
 
 const UUID=/^[a-f0-9]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const scopeFormat=/^[a-f0-9]{64}$/;
-const issued=new WeakSet();
+const issued=new WeakSet(),reviewPlans=new WeakMap(),confirmed=new WeakMap();
 const exact=(x,keys)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const validId=x=>typeof x==='string'&&UUID.test(x);
 const validVersion=(x,archived)=>Number.isInteger(x)&&x>=0&&x<=(archived?1001:1000);
@@ -65,6 +65,35 @@ export function planLegacyMigration(proof,snapshot,target){
   templates:Object.freeze(available.length>capacity?[]:available.map(x=>Object.freeze({id:x.id,steps:Object.freeze([...x.steps]),legacyVersion:x.version})))});
  // Internal review evidence only: digest binds exact target and proposed values;
  // public report must retain counts/status, not IDs or hashes.
- return Object.freeze({status:'review_required',workspaceId:proof.workspaceId,principalId:proof.principalId,imports,counts,
-  digest:safeHash({workspaceId:proof.workspaceId,principalId:proof.principalId,target:{preferencesPresent:target.preferencesPresent,templateIds:[...target.templateIds].sort()},imports,counts})});
+ const inventory=Object.freeze({preferencesPresent:target.preferencesPresent,templateIds:Object.freeze([...target.templateIds].sort())});
+ const plan=Object.freeze({status:'review_required',workspaceId:proof.workspaceId,principalId:proof.principalId,imports,counts,
+  digest:safeHash({workspaceId:proof.workspaceId,principalId:proof.principalId,target:inventory,imports,counts})});
+ reviewPlans.set(plan,{inventory,namespace:proof.namespace,issuedAt:performance.now()});return plan;
+}
+
+// Internal review capability, never issued to an HTTP caller. The fresh proof
+// must come from an independently verified owner/private-channel adapter.
+// Only one explicit selected template is authorized; preferences are excluded.
+// The owner confirms exact snapshot content, not a claim of historical authorship
+// or that the source still has the same version. No source mutation is allowed.
+export function confirmReviewedTemplateImport(plan,proof,selection){
+ if(!proof||!issued.has(proof))return null;
+ issued.delete(proof);
+ const review=plan&&reviewPlans.get(plan);
+ if(!review||performance.now()-review.issuedAt>300000||performance.now()-proof.issuedAt>60000||
+  proof.workspaceId!==plan.workspaceId||proof.principalId!==plan.principalId||proof.namespace!==review.namespace||
+  !exact(selection,['digest','templateId','confirm'])||selection.confirm!==true||selection.digest!==plan.digest||
+  !validId(selection.templateId)||plan.imports.preferences!==null)return null;
+ const selected=plan.imports.templates.find(t=>t.id===selection.templateId);
+ if(!selected)return null;
+ reviewPlans.delete(plan);
+ const capability=Object.freeze({});
+ confirmed.set(capability,Object.freeze({workspaceId:plan.workspaceId,principalId:plan.principalId,
+  digest:plan.digest,template: selected,targetIds:review.inventory.templateIds,issuedAt:performance.now()}));
+ return capability;
+}
+export function consumeReviewedTemplateImport(capability){
+ if(!capability||typeof capability!=='object')return null;
+ const reviewed=confirmed.get(capability);confirmed.delete(capability);
+ return reviewed&&performance.now()-reviewed.issuedAt<=60000?reviewed:null;
 }

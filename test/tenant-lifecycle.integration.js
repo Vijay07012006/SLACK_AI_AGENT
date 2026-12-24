@@ -5,7 +5,8 @@ import {mkdtemp,writeFile,readFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import pg from 'pg';
-import {createMigrationScope,planLegacyMigration} from '../src/services/tenant-migration-plan.js';
+import {createMigrationScope,planLegacyMigration,confirmReviewedTemplateImport} from '../src/services/tenant-migration-plan.js';
+import {initTenantMigrationReceipts,createTenantMigrationStore,assertTenantMigrationRuntime} from '../src/services/tenant-migration-receipts.js';
 import {initTenantAccess} from '../src/services/tenant-access.js';
 import {initTenantPreferences,createTenantPreferenceStore} from '../src/services/tenant-preferences.js';
 import {initTenantWorkflows,createTenantWorkflowStore} from '../src/services/tenant-workflows.js';
@@ -39,7 +40,7 @@ test('synthetic legacy review, isolated logical backup/restore, scope isolation 
    const c=await db.connect();
    try{assert.equal((await c.query('SELECT current_database() AS db')).rows[0].db,name);
     assert.equal((await c.query("SELECT to_regclass('public.workspace_preferences') AS table")).rows[0].table,null);
-    await c.query('BEGIN');await initWorkspacePreferences(c);await initWorkflowTemplates(c);await initTenantAccess(c);await initTenantPreferences(c);await initTenantWorkflows(c);await c.query('COMMIT');
+    await c.query('BEGIN');await initWorkspacePreferences(c);await initWorkflowTemplates(c);await initTenantAccess(c);await initTenantPreferences(c);await initTenantWorkflows(c);await initTenantMigrationReceipts(c);await c.query('COMMIT');
    }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
   }
   const p=proof(),identity=sessionIdentity(p),unknown='a'.repeat(64),good=randomUUID(),archived=randomUUID(),foreign=randomUUID(),other={workspaceId:randomUUID(),principalId:randomUUID()};
@@ -95,7 +96,96 @@ test('synthetic legacy review, isolated logical backup/restore, scope isolation 
   assert.equal(replay.counts.preferenceConflict,1);assert.equal(replay.counts.templateConflicts,1);
   assert.equal((await source.query('SELECT count(*)::int AS n FROM public.workspace_workflow_templates')).rows[0].n,3);
   assert.equal((await source.query('SELECT count(*)::int AS n FROM public.workspace_preferences')).rows[0].n,2);
-  const audit={status:'synthetic_rehearsal_passed',reviewedPreferences:1,reviewedTemplates:1,retainedUnmapped:2,retainedArchived:1,sourceUnchanged:true,restored:true,scopeIsolation:true,replayDenied:true};
+  // A distinct, target-only ordinary role cannot read legacy or preferences,
+  // cannot propose, approve, execute, rewrite or delete. Actual atomic apply
+  // uses a fresh reviewed snapshot and records its first revision and receipt.
+  const migrationRole='lifecycle_lab_migrate_'+stamp, migrationPassword=randomBytes(32).toString('hex'),migrationUri=uriFor(targetName);
+  migrationUri.username=migrationRole;migrationUri.password=migrationPassword;
+  await restore.query('CREATE ROLE '+migrationRole+' LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD '+ "'"+migrationPassword+"'");
+  roles.push(migrationRole);
+  await restore.query('GRANT USAGE ON SCHEMA agent_tenant TO '+migrationRole);
+  await restore.query('GRANT SELECT ON agent_tenant.workspaces,agent_tenant.memberships TO '+migrationRole);
+  await restore.query('GRANT SELECT,INSERT ON agent_tenant.workflow_templates,agent_tenant.workflow_revisions,agent_tenant.migration_receipts TO '+migrationRole);
+  const migrationPool=pool(migrationUri);pools.push(migrationPool);
+  const migration=createTenantMigrationStore(migrationPool);
+  const mClient=await migrationPool.connect();
+  try{
+   await assertTenantMigrationRuntime(mClient);
+   assert.equal((await mClient.query('SELECT count(*)::int AS n FROM agent_tenant.migration_receipts')).rows[0].n,0);
+   await assert.rejects(mClient.query('SELECT namespace FROM public.workspace_preferences'),e=>e.code==='42501');
+   await assert.rejects(mClient.query('SELECT * FROM agent_tenant.workflow_proposals'),e=>e.code==='42501');
+  }finally{mClient.release();}
+  const candidate=randomUUID(),dup=randomUUID(),rollbackId=randomUUID(),staleId=randomUUID();
+  await source.query("INSERT INTO public.workspace_workflow_templates(slot,namespace,template_id,definition_version,steps,version) VALUES(4,$1,$2,'readiness.v1',ARRAY['database','recorded_diagnostics'],9),(5,$1,$3,'readiness.v1',ARRAY['database','release_evidence'],1),(6,$1,$4,'readiness.v1',ARRAY['database'],0)",[p.namespace,candidate,dup,rollbackId]);
+  const workflowSnapshot={preferences:[],templates:(await source.query('SELECT namespace,template_id AS id,definition_version AS "definitionVersion",steps,version,archived_at IS NOT NULL AS archived FROM public.workspace_workflow_templates WHERE namespace=$1 ORDER BY template_id',[p.namespace])).rows};
+  const issue=async(id,forcedIds)=>{
+   const target=(await workflows.list(identity)).templates.map(t=>t.template_id);
+   const plan=planLegacyMigration(proof(),workflowSnapshot,{preferencesPresent:true,templateIds:forcedIds??target});
+   return confirmReviewedTemplateImport(plan,proof(),{digest:plan.digest,templateId:id,confirm:true});
+  };
+  const approved=await issue(candidate);
+  assert.ok(approved);assert.deepEqual(await migration.apply({...approved}),{status:'denied'});
+  assert.deepEqual(await migration.apply(approved),{status:'created',revision:1});
+  assert.deepEqual(await migration.apply(approved),{status:'denied'});
+  const receipts=await restore.query('SELECT template_id,revision,reviewed_by,legacy_version FROM agent_tenant.migration_receipts');
+  assert.deepEqual(receipts.rows,[{template_id:candidate,revision:1,reviewed_by:identity.principalId,legacy_version:9}]);
+  assert.equal((await workflows.list(identity)).templates.filter(x=>x.template_id===candidate)[0].revision,1);
+  assert.equal((await workflows.list(other)).templates.length,0);
+  assert.equal((await migration.apply(await issue(dup))).status,'duplicate');
+  const stale=await issue(rollbackId);assert.ok(stale);
+  assert.equal((await workflows.createTemplate(identity,staleId,['database','release_evidence','recorded_diagnostics'])).status,'created');
+  assert.deepEqual(await migration.apply(stale),{status:'conflict'});
+  const rollback=await issue(rollbackId);assert.ok(rollback);
+  // A failure at the final audited receipt insert must roll back root and
+  // revision too, not leave a half-import. Only disposable test DDL.
+  await restore.query("CREATE FUNCTION agent_tenant.lab_reject_receipt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture failure'; END $$");
+  await restore.query("CREATE TRIGGER lab_reject_receipt BEFORE INSERT ON agent_tenant.migration_receipts FOR EACH ROW EXECUTE FUNCTION agent_tenant.lab_reject_receipt()");
+  await assert.rejects(migration.apply(rollback),/fixture failure/);
+  assert.equal((await workflows.list(identity)).templates.some(x=>x.template_id===rollbackId),false);
+  assert.equal((await restore.query('SELECT count(*)::int AS n FROM agent_tenant.migration_receipts')).rows[0].n,1);
+  await restore.query('DROP TRIGGER lab_reject_receipt ON agent_tenant.migration_receipts');
+  await restore.query('DROP FUNCTION agent_tenant.lab_reject_receipt()');
+  const revoked=await issue(rollbackId);assert.ok(revoked);
+  await restore.query("UPDATE agent_tenant.memberships SET state='revoked' WHERE workspace_id=$1 AND principal_id=$2",[identity.workspaceId,identity.principalId]);
+  assert.equal((await migration.apply(revoked)).status,'denied');
+  await restore.query("UPDATE agent_tenant.memberships SET state='active' WHERE workspace_id=$1 AND principal_id=$2",[identity.workspaceId,identity.principalId]);
+  const drift=await issue(rollbackId);assert.ok(drift);
+  await restore.query('GRANT SELECT ON agent_tenant.workflow_proposals TO '+migrationRole);
+  await assert.rejects(migration.apply(drift),/privilege check failed/);
+  await restore.query('REVOKE SELECT ON agent_tenant.workflow_proposals FROM '+migrationRole);
+  const mc=await migrationPool.connect();
+  try{
+   await mc.query('BEGIN');await mc.query("SELECT set_config('slack_agent.tenant_workspace',$1,true),set_config('slack_agent.tenant_principal',$2,true)",[other.workspaceId,other.principalId]);
+   assert.equal((await mc.query('SELECT count(*)::int AS n FROM agent_tenant.migration_receipts')).rows[0].n,0);
+   await mc.query('ROLLBACK');
+   await assert.rejects(mc.query('DELETE FROM agent_tenant.migration_receipts'),e=>e.code==='42501');
+   await assert.rejects(mc.query('UPDATE agent_tenant.migration_receipts SET legacy_version=0'),e=>e.code==='42501');
+  }finally{mc.release();}
+  // Concurrent append: a prior lock holder changes a definition without
+  // changing template IDs. Apply must see that commit after acquiring the
+  // shared lock, and reject the now-duplicate reviewed candidate.
+  const concurrent=await issue(rollbackId);assert.ok(concurrent);
+  const appender=await pools[3].connect();let pending;
+  try{
+   await appender.query('BEGIN');
+   await appender.query("SELECT set_config('slack_agent.tenant_workspace',$1,true),set_config('slack_agent.tenant_principal',$2,true)",[identity.workspaceId,identity.principalId]);
+   await appender.query("SELECT pg_advisory_xact_lock(hashtext('slack-agent-tenant-workflow-v1:' || $1))",[identity.workspaceId]);
+   await appender.query("INSERT INTO agent_tenant.workflow_revisions(workspace_id,template_id,revision,definition_version,steps,created_by) VALUES($1,$2,2,'readiness.v1',ARRAY['database'],$3)",[identity.workspaceId,good,identity.principalId]);
+   pending=migration.apply(concurrent);
+   // Detect the actual lock wait rather than assume timing.
+   let waiting=false;
+   for(let i=0;i<50&&!waiting;i++){
+    waiting=(await restore.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock' AND wait_event='advisory') AS waiting",[migrationRole])).rows[0].waiting;
+    if(!waiting)await new Promise(r=>setTimeout(r,20));
+   }
+   assert.equal(waiting,true);
+   await appender.query('COMMIT');
+   assert.deepEqual(await pending,{status:'duplicate'});
+  }finally{await appender.query('ROLLBACK').catch(()=>{});appender.release();if(pending)await pending.catch(()=>{});}
+  assert.equal((await workflows.list(identity)).templates.some(x=>x.template_id===rollbackId),false);
+  assert.equal((await restore.query('SELECT count(*)::int AS n FROM agent_tenant.migration_receipts')).rows[0].n,1);
+  assert.equal((await source.query('SELECT count(*)::int AS n FROM public.workspace_workflow_templates')).rows[0].n,6);
+  const audit={status:'synthetic_rehearsal_passed',reviewedPreferences:1,reviewedTemplates:1,retainedUnmapped:2,retainedArchived:1,sourceUnchanged:true,restored:true,scopeIsolation:true,replayDenied:true,atomicReceipt:true,staleInventoryDenied:true,duplicateDenied:true,rollbackVerified:true,revocationDenied:true,privilegeDriftDenied:true,concurrentAppendDenied:true};
   assert.equal(audit.status,'synthetic_rehearsal_passed');
   console.log(JSON.stringify(audit));
  }finally{
