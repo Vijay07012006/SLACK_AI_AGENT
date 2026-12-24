@@ -154,6 +154,79 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
    await p.query('DROP ROLE IF EXISTS '+role).catch(()=>{});
   }
  }
+ // Tenant-owned preference data: use an actual ordinary login, not SET ROLE.
+ {
+  const {createTenantPreferenceStore,assertTenantPreferencesRuntime}=await import('../src/services/tenant-preferences.js');
+  const {randomBytes}=await import('node:crypto');const {default:pg}=await import('pg');
+  const a=randomUUID(),b=randomUUID(),ownerA=randomUUID(),ownerB=randomUUID(),viewerA=randomUUID(),adminA=randomUUID(),operatorA=randomUUID(),stranger=randomUUID();
+  const role='tenant_preferences_lab_'+randomUUID().replaceAll('-','');
+  const local=new URL(raw);local.username=role;local.password=randomBytes(32).toString('hex');
+  const ordinary=new pg.Pool({connectionString:local.toString(),ssl:false,max:2});
+  const ctx=(w,u)=>({workspaceId:w,principalId:u}),one={density:'compact',observationMinutes:15},two={density:'comfortable',observationMinutes:60};
+  try{
+   await p.query('CREATE ROLE '+role+' LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD '+ "'"+local.password+"'");
+   await p.query('GRANT USAGE ON SCHEMA agent_tenant TO '+role);
+   await p.query('GRANT SELECT ON agent_tenant.workspaces,agent_tenant.memberships TO '+role);
+   await p.query('GRANT SELECT,INSERT,UPDATE ON agent_tenant.workspace_preferences TO '+role);
+   await p.query("INSERT INTO agent_tenant.workspaces(id,state) VALUES($1,'active'),($2,'active')",[a,b]);
+   await p.query("INSERT INTO agent_tenant.memberships(workspace_id,principal_id,role,state) VALUES($1,$3,'owner','active'),($2,$4,'owner','active'),($1,$5,'viewer','active'),($1,$6,'admin','active'),($1,$7,'operator','active')",[a,b,ownerA,ownerB,viewerA,adminA,operatorA]);
+   const store=createTenantPreferenceStore(ordinary),privileged=createTenantPreferenceStore(p);
+   await assert.rejects(privileged.read(ctx(a,ownerA)),/privilege check failed/);
+   assert.deepEqual(await store.read(ctx(a,stranger)),{status:'denied'});
+   assert.deepEqual(await store.read(ctx(b,ownerA)),{status:'denied'});
+   assert.deepEqual(await store.read(ctx(a,ownerA)),{status:'ok',preferences:{...two,version:null}});
+   assert.deepEqual(await store.save(ctx(a,viewerA),one,null),{status:'denied'});
+   assert.deepEqual(await store.save(ctx(a,adminA),one,null),{status:'denied'});
+   assert.deepEqual(await store.save(ctx(a,operatorA),one,null),{status:'denied'});
+   assert.deepEqual(await store.save(ctx(a,ownerA),one,null),{status:'saved',preferences:{...one,version:0}});
+   assert.deepEqual(await store.save(ctx(b,ownerB),two,null),{status:'saved',preferences:{...two,version:0}});
+   assert.deepEqual(await store.read(ctx(a,viewerA)),{status:'ok',preferences:{...one,version:0}});
+   assert.deepEqual(await store.read(ctx(a,adminA)),{status:'ok',preferences:{...one,version:0}});
+   assert.deepEqual(await store.read(ctx(a,operatorA)),{status:'ok',preferences:{...one,version:0}});
+   assert.deepEqual(await store.read(ctx(b,ownerB)),{status:'ok',preferences:{...two,version:0}});
+   const races=await Promise.all(Array.from({length:8},()=>store.save(ctx(a,ownerA),two,0)));
+   assert.equal(races.filter(x=>x.status==='saved').length,1);
+   assert.equal(races.filter(x=>x.status==='conflict').length,7);
+   assert.deepEqual(await store.read(ctx(a,ownerA)),{status:'ok',preferences:{...two,version:1}});
+   assert.deepEqual(await store.read(ctx(b,ownerB)),{status:'ok',preferences:{...two,version:0}});
+   assert.equal((await ordinary.query('SELECT count(*)::int AS n FROM agent_tenant.workspace_preferences')).rows[0].n,0);
+   await p.query('CREATE POLICY tenant_preferences_lab_permissive ON agent_tenant.workspace_preferences FOR ALL USING(true) WITH CHECK(true)');
+   const c=await ordinary.connect();
+   try{
+    await c.query('BEGIN');
+    await c.query("SELECT set_config('slack_agent.tenant_workspace',$1,true),set_config('slack_agent.tenant_principal',$2,true)",[a,viewerA]);
+    assert.equal((await c.query('SELECT count(*)::int AS n FROM agent_tenant.workspace_preferences')).rows[0].n,1);
+    assert.equal((await c.query("UPDATE agent_tenant.workspace_preferences SET density='compact' WHERE workspace_id=$1",[a])).rowCount,0);
+    assert.equal((await c.query('SELECT * FROM agent_tenant.workspace_preferences WHERE workspace_id=$1',[b])).rowCount,0);
+    await c.query('COMMIT');
+    await c.query('BEGIN');
+    await c.query("SELECT set_config('slack_agent.tenant_workspace',$1,true),set_config('slack_agent.tenant_principal',$2,true)",[a,ownerA]);
+    assert.equal((await c.query("UPDATE agent_tenant.workspace_preferences SET density='compact' WHERE workspace_id=$1",[b])).rowCount,0);
+    await assert.rejects(c.query("UPDATE agent_tenant.workspace_preferences SET workspace_id=$1 WHERE workspace_id=$2",[b,a]),e=>e.code==='42501');
+   }finally{await c.query('ROLLBACK').catch(()=>{});c.release();}
+   await p.query("UPDATE agent_tenant.memberships SET state='revoked' WHERE workspace_id=$1 AND principal_id=$2",[a,ownerA]);
+   assert.deepEqual(await store.save(ctx(a,ownerA),one,1),{status:'denied'});
+   await p.query("UPDATE agent_tenant.workspaces SET state='suspended' WHERE id=$1",[b]);
+   assert.deepEqual(await store.read(ctx(b,ownerB)),{status:'denied'});
+   await p.query('DROP POLICY tenant_preferences_lab_permissive ON agent_tenant.workspace_preferences');
+   await p.query('REVOKE INSERT ON agent_tenant.workspace_preferences FROM '+role);
+   await assert.rejects(store.read(ctx(a,viewerA)),/privilege check failed/);
+   await p.query('GRANT INSERT ON agent_tenant.workspace_preferences TO '+role);
+   await p.query('GRANT UPDATE ON agent_tenant.memberships TO '+role);
+   await assert.rejects(store.read(ctx(a,viewerA)),/privilege check failed/);
+   await p.query('REVOKE UPDATE ON agent_tenant.memberships FROM '+role);
+   await p.query('GRANT SELECT(member_name) ON public.member_analyses TO '+role);
+   await assert.rejects(store.read(ctx(a,viewerA)),/privilege check failed/);
+   await p.query('REVOKE SELECT(member_name) ON public.member_analyses FROM '+role);
+   const check=await ordinary.connect();try{await assertTenantPreferencesRuntime(check);}finally{check.release();}
+  }finally{
+   await ordinary.end();
+   await p.query('REVOKE ALL ON agent_tenant.workspace_preferences,agent_tenant.workspaces,agent_tenant.memberships FROM '+role).catch(()=>{});
+   await p.query('REVOKE SELECT(member_name) ON public.member_analyses FROM '+role).catch(()=>{});
+   await p.query('REVOKE USAGE ON SCHEMA agent_tenant FROM '+role).catch(()=>{});
+   await p.query('DROP ROLE IF EXISTS '+role).catch(()=>{});
+  }
+ }
  // Signed GitHub evidence store: all fixtures are fictional and local.
  {
   const {createGithubReleaseStore,readGithubReleaseEvidence}=await import('../src/services/github-release-events.js');

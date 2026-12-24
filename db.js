@@ -1,3 +1,4 @@
+import {initTenantPreferences} from './src/services/tenant-preferences.js';
 import {initSlackOAuth} from './src/services/slack-oauth-readiness.js';
 import {initObservationHistory} from './src/services/observation-history.js';
 import {initIncidentManagement} from './src/services/incident-management.js';
@@ -95,6 +96,7 @@ export async function initDatabase() {
     await initOperationsActions(client);
     await initWorkspacePreferences(client);
     await initTenantAccess(client);
+    await initTenantPreferences(client);
     await initGithubReleaseEvents(client);
     await initWorkflowRuns(client);
     await initWorkflowTemplates(client);
