@@ -402,6 +402,13 @@ export class SlackAIAgent {
       try{await this.slackApp.start();this.slackConnected=true;logger.info('Slack bot successfully started');}
       catch(error){this.slackConnected=false;logger.warn('Slack socket not connected: '+safeFailureCode(error));if(!this.readOnly)throw error;}
       this.ready=true;
+      // A single bounded HTTPS reader probe checks the dedicated login and
+      // unscoped RLS independently of Slack commands. No identities or rows
+      // are requested or logged; failure never blocks the existing agent.
+      if(this.tenantRuntime?.probe&&!this.tenantProbePromise){
+        this.tenantProbePromise=this.tenantRuntime.probe().then(()=>logger.info('Tenant reader startup probe: passed'))
+          .catch(()=>logger.warn('Tenant reader startup probe: failed'));
+      }
 
       // Legacy member digests and outreach follow-ups are not scheduled,
       // regardless of previously configured environment flags.

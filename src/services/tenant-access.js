@@ -57,8 +57,7 @@ const query=(client,text,values=[])=>client.query({text,values,query_timeout:300
 // Require a dedicated, non-elevated login, not SET ROLE on a privileged pool.
 // Recheck on every transaction, so grant/role drift fails closed. Provisioning
 // is separate; the read-only runtime has no authority to create memberships.
-export async function assertTenantRuntime(client){
- const r=await query(client,`SELECT (
+const tenantRuntimeAssertionSQL=`SELECT (
    current_user=session_user AND NOT r.rolsuper AND NOT r.rolbypassrls AND NOT r.rolcreaterole AND NOT r.rolcreatedb AND NOT r.rolreplication
    AND NOT EXISTS (SELECT 1 FROM pg_roles other WHERE other.oid<>r.oid AND pg_has_role(r.oid,other.oid,'MEMBER'))
    AND NOT EXISTS (SELECT 1 FROM pg_database d WHERE d.datname=current_database() AND d.datdba=r.oid)
@@ -73,7 +72,9 @@ export async function assertTenantRuntime(client){
        AND has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
    AND NOT EXISTS (SELECT 1 FROM unnest(ARRAY['agent_tenant.workspaces','agent_tenant.memberships']) t(name)
      WHERE NOT has_table_privilege(current_user,t.name,'SELECT') OR has_table_privilege(current_user,t.name,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
- ) AS safe FROM pg_roles r WHERE r.rolname=current_user`);
+ ) AS safe FROM pg_roles r WHERE r.rolname=current_user`;
+export async function assertTenantRuntime(client){
+ const r=await query(client,tenantRuntimeAssertionSQL);
  if(r.rows.length!==1||r.rows[0].safe!==true)throw Error('Tenant runtime privilege check failed');
 }
 
@@ -98,4 +99,43 @@ export function createTenantAccessStore(pool){
     await query(client,'COMMIT');committed=true;return result;
    }finally{if(!committed)try{await query(client,'ROLLBACK');}catch{}client.release(committed?undefined:true);}
  }};
+}
+
+// Neon HTTPS transactions cannot branch between statements in JavaScript.
+// Reapply the identical database privilege gate in both the context-setting
+// and membership SELECT statements, then verify the gate result. Read-only
+// transaction and RLS stay in force, and no privileged URI fallback exists.
+const httpContextSQL=`WITH gate AS MATERIALIZED (${tenantRuntimeAssertionSQL})
+ SELECT (set_config('slack_agent.tenant_workspace',$1,true) IS NOT NULL
+  AND set_config('slack_agent.tenant_principal',$2,true) IS NOT NULL) AS context_set
+ FROM gate WHERE safe`;
+const httpRoleSQL=`WITH gate AS MATERIALIZED (${tenantRuntimeAssertionSQL})
+ SELECT m.role FROM gate JOIN agent_tenant.memberships m ON gate.safe JOIN agent_tenant.workspaces w ON w.id=m.workspace_id
+ WHERE m.workspace_id=$1 AND m.principal_id=$2 AND m.state='active' AND w.state='active'`;
+const probeSQL=`WITH gate AS MATERIALIZED (${tenantRuntimeAssertionSQL})
+ SELECT CASE WHEN safe THEN NOT EXISTS(SELECT 1 FROM agent_tenant.workspaces)
+  AND NOT EXISTS(SELECT 1 FROM agent_tenant.memberships) ELSE false END AS ready FROM gate`;
+const httpTransaction=(sql,statements)=>sql.transaction([
+ sql.query("SET LOCAL statement_timeout='3s'"),
+ sql.query("SET LOCAL lock_timeout='2s'"),
+ ...statements
+],{readOnly:true,isolationMode:'ReadCommitted',fetchOptions:{signal:AbortSignal.timeout(15000),redirect:'error'}});
+const checkedGate=rows=>Array.isArray(rows)&&rows.length===1&&rows[0].safe===true;
+export function createTenantHttpAccessStore(sql){
+ return {
+  async probe(){
+   const out=await httpTransaction(sql,[sql.query(tenantRuntimeAssertionSQL),sql.query(probeSQL)]);
+   if(!checkedGate(out[2])||out[3]?.length!==1||out[3][0].ready!==true)throw Error('Tenant runtime privilege check failed');
+   return true;
+  },
+  async resolve(principalId,workspaceId,permission){
+   if(!validId(principalId)||!validId(workspaceId)||typeof permission!=='string'||!permissions.has(permission))return {allowed:false};
+   const values=[workspaceId,principalId];
+   const out=await httpTransaction(sql,[sql.query(tenantRuntimeAssertionSQL),sql.query(httpContextSQL,values),sql.query(httpRoleSQL,values)]);
+   if(!checkedGate(out[2])||out[3]?.length!==1||out[3][0].context_set!==true)throw Error('Tenant runtime privilege check failed');
+   const rows=out[4];
+   const role=Array.isArray(rows)&&rows.length===1?rows[0].role:null;
+   return roleAllows(role,permission)?{allowed:true,role}:{allowed:false};
+  }
+ };
 }

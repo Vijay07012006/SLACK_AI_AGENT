@@ -23,7 +23,7 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
  // A genuine separate login exercises the tenant authorization boundary.
  // All IDs, memberships, credentials and role changes below are disposable.
  {
-  const {createTenantAccessStore,assertTenantRuntime}=await import('../src/services/tenant-access.js');
+  const {createTenantAccessStore,createTenantHttpAccessStore,assertTenantRuntime}=await import('../src/services/tenant-access.js');
   const {randomBytes}=await import('node:crypto');
   const {default:pg}=await import('pg');
   const a=randomUUID(),b=randomUUID(),suspended=randomUUID(),owner=randomUUID(),admin=randomUUID(),operator=randomUUID(),viewer=randomUUID(),revoked=randomUUID(),stranger=randomUUID();
@@ -38,6 +38,27 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
    await p.query("INSERT INTO agent_tenant.workspaces(id,state) VALUES($1,'active'),($2,'active'),($3,'suspended')",[a,b,suspended]);
    await p.query("INSERT INTO agent_tenant.memberships(workspace_id,principal_id,role,state) VALUES($1,$4,'owner','active'),($1,$5,'admin','active'),($1,$6,'operator','active'),($1,$7,'viewer','active'),($1,$8,'owner','revoked'),($2,$4,'viewer','active'),($3,$4,'owner','active')",[a,b,suspended,owner,admin,operator,viewer,revoked]);
    const store=createTenantAccessStore(ordinary);
+   // Execute the precise HTTPS batch against disposable PostgreSQL using
+   // a transaction adapter; the real driver's wire contract is tested offline.
+   const httpAdapter=clientPool=>({
+    query:(text,values=[])=>({text,values}),
+    async transaction(statements,options){
+     assert.equal(options.readOnly,true);assert.equal(options.isolationMode,'ReadCommitted');
+     const c=await clientPool.connect();
+     try{await c.query('BEGIN READ ONLY');const result=[];for(const statement of statements)result.push((await c.query(statement)).rows);await c.query('COMMIT');return result;}
+     catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+    }
+   });
+   const httpStore=createTenantHttpAccessStore(httpAdapter(ordinary));
+   assert.equal(await httpStore.probe(),true);
+   assert.deepEqual(await httpStore.resolve(owner,a,'workflow.approve'),{allowed:true,role:'owner'});
+   assert.deepEqual(await httpStore.resolve(owner,b,'workflow.approve'),{allowed:false});
+   assert.deepEqual(await httpStore.resolve(owner,b,'workspace.read'),{allowed:true,role:'viewer'});
+   for(const [principal,workspace] of [[revoked,a],[stranger,a],[admin,b],[owner,suspended]])assert.deepEqual(await httpStore.resolve(principal,workspace,'workspace.read'),{allowed:false});
+   await assert.rejects(createTenantHttpAccessStore(httpAdapter(p)).resolve(owner,a,'workspace.read'),/privilege check failed/);
+   await assert.rejects(createTenantHttpAccessStore(httpAdapter(p)).probe(),/privilege check failed/);
+   const httpConcurrent=await Promise.all(Array.from({length:8},(_,i)=>httpStore.resolve(owner,i%2?a:b,'workflow.approve')));
+   httpConcurrent.forEach((result,i)=>assert.equal(result.allowed,i%2===1));
    assert.deepEqual(await store.resolve(owner,a,'workflow.approve'),{allowed:true,role:'owner'});
    assert.deepEqual(await store.resolve(owner,b,'workflow.approve'),{allowed:false});
    assert.deepEqual(await store.resolve(owner,b,'workspace.read'),{allowed:true,role:'viewer'});
@@ -70,9 +91,11 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
    // Drift: unexpected write grants and legacy data grants are rejected.
    await p.query('GRANT UPDATE ON agent_tenant.memberships TO '+role);
    await assert.rejects(store.resolve(owner,a,'workspace.read'),/privilege check failed/);
+   await assert.rejects(httpStore.resolve(owner,a,'workspace.read'),/privilege check failed/);
    await p.query('REVOKE UPDATE ON agent_tenant.memberships FROM '+role);
    await p.query('GRANT SELECT ON public.member_analyses TO '+role);
    await assert.rejects(store.resolve(owner,a,'workspace.read'),/privilege check failed/);
+   await assert.rejects(httpStore.resolve(owner,a,'workspace.read'),/privilege check failed/);
    await p.query('REVOKE SELECT ON public.member_analyses FROM '+role);
    // Restrictive policies still fence rows if a permissive SELECT policy is added.
    await p.query('CREATE POLICY tenant_test_permissive ON agent_tenant.memberships FOR SELECT USING (true)');
