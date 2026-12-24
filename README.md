@@ -81,3 +81,7 @@ Never point synthetic tests at a live database. As of [PR #57](https://github.co
 Private data and credentials must never appear in the demo, Git history, screenshots or public logs. Tenant roles use explicit scope and forced row-level policies; separately tested future execution/OAuth capabilities are not reachable in the single-owner pilot. No automated outreach, real-member profiling, production CRM writes, arbitrary model tool execution or guaranteed uptime. Existing recorded provider outcomes do not certify current provider health.
 
 **Author:** [Vijay Kumar](https://github.com/Vijay07012006). AI-assisted development and review with reproducible evidence. Package metadata reports ISC; no separate repository-wide license text or Slack endorsement is claimed.
+
+## Copyright and collaboration
+
+Copyright © 2026 Vijay Kumar. Rights in original project material are reserved except where applicable law, GitHub's terms, prior grants or separate licenses permit use. Commercial reuse and redistribution require separate permission where not already authorized. Third-party components retain their licenses. Constructive review and collaboration are welcome.
