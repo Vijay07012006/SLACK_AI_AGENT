@@ -33,6 +33,10 @@ test('actual scoped data routes require verified tenant cookie, strict origin, p
  const post=(path,body,headers={origin,cookie})=>fetch(base+path,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)});
  try{
   assert.equal((await get('/tenant/data/preferences',{})).status,401);
+  const basic='Basic '+Buffer.from('admin:'+randomBytes(32).toString('base64url')).toString('base64');
+  assert.equal((await get('/tenant/data/preferences',{cookie,authorization:basic})).status,400);
+  assert.equal((await get('/tenant/data/preferences',{authorization:basic,'sec-fetch-site':'same-origin'})).status,401);
+  assert.equal((await get('/tenant/data/preferences',{cookie,authorization:'Bearer '+token,'sec-fetch-site':'same-origin'})).status,400);
   assert.equal((await get('/tenant/data/preferences',{cookie:'__Host-slack-agent-session='+token})).status,401);
   assert.equal((await get('/tenant/data/preferences?tenantId=other')).status,400);
   assert.equal((await get('/tenant/data/preferences',{cookie,'x-workspace-id':'other'})).status,400);

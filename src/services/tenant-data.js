@@ -6,7 +6,7 @@ import {databaseConfig} from './db-config.js';
 import {privateHeaders,exactOrigin} from './dashboard-http-auth.js';
 import {hasDuplicateHeader,escapeHTML} from './safety.service.js';
 import {hasExplicitTenantSelector} from './legacy-tenant-boundary.js';
-import {TENANT_COOKIE,tenantCookie,pairingConfiguration} from './tenant-pairing.js';
+import {TENANT_COOKIE,tenantCookie,pairingConfiguration,tenantBrowserAuthorizationAllowed} from './tenant-pairing.js';
 import {createTenantPreferenceStore,assertTenantPreferencesRuntime} from './tenant-preferences.js';
 import {createTenantWorkflowStore,assertTenantWorkflowRuntime} from './tenant-workflows.js';
 import {createTenantProviderStore,assertTenantProviderRuntime} from './tenant-provider-evidence.js';
@@ -54,7 +54,7 @@ export function tenantDataAvailable(agent,env=process.env){
  return env.TENANT_DATA_ENABLED==='true'&&agent.tenantPairingController?.ready()===true&&Object.values(agent.tenantDataRuntimes??{}).some(r=>r.verified===true);
 }
 const fields=(body,keys)=>body&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).length===keys.length&&keys.every(k=>Object.hasOwn(body,k));
-const headers=res=>privateHeaders(res).set('Content-Security-Policy',"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+const headers=res=>privateHeaders(res).set('Referrer-Policy','same-origin').set('Content-Security-Policy',"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
 const fail=(res,status)=>headers(res).status(status).json({status:'unavailable'});
 const response=(res,result)=>{
  const codes={ok:200,saved:200,created:201,proposed:201,approved:200,invalid:400,denied:403,conflict:409};
@@ -76,7 +76,7 @@ export function registerTenantDataRoutes(app,agent,env=process.env){
  const gate=(req,res,next)=>{
   headers(res);
   if(!enabled())return res.status(404).end();
-  if(req.originalUrl.includes('?')||hasExplicitTenantSelector(req)||req.get('authorization')!==undefined||hasDuplicateHeader(req,'origin')||hasDuplicateHeader(req,'cookie'))return fail(res,400);
+  if(req.originalUrl.includes('?')||hasExplicitTenantSelector(req)||!tenantBrowserAuthorizationAllowed(req)||hasDuplicateHeader(req,'origin')||hasDuplicateHeader(req,'cookie'))return fail(res,400);
   const site=req.get('sec-fetch-site');
   if(req.method==='GET'&&site!==undefined&&site!=='same-origin'&&site!=='none')return fail(res,403);
   return next();

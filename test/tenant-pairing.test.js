@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import express from 'express';
+import http from 'node:http';
 import {createTenantPairingController,pairingConfiguration,createOptionalTenantPairing,registerTenantPairingRoutes,PAIR_COOKIE,TENANT_COOKIE} from '../src/services/tenant-pairing.js';
 import {SESSION_COOKIE} from '../src/services/dashboard-http-auth.js';
 import {SlackAIAgent} from '../index.js';
@@ -47,6 +48,16 @@ test('real Express pairing routes and private SDK adapter enforce two-channel ow
  const get=(path,cookies='')=>fetch(base+path,{headers:{cookie:cookies},redirect:'manual'});
  try{
   assert.equal((await get('/tenant/pair')).status,401);
+  const rawGet=(headers)=>new Promise((resolve,reject)=>{const req=http.get(base+'/tenant/pair',{headers},res=>{let body='';res.on('data',c=>body+=c);res.on('end',()=>resolve({status:res.statusCode,text:async()=>body}));});req.on('error',reject);});
+  const navigation={'sec-fetch-site':'cross-site','sec-fetch-mode':'navigate','sec-fetch-dest':'document',accept:'text/html'};
+  assert.equal((await rawGet({...navigation,cookie:SESSION_COOKIE+'='+legacy})).status,200);
+  assert.equal((await fetch(base+'/tenant/pair',{headers:{'sec-fetch-site':'cross-site','sec-fetch-mode':'cors',cookie:SESSION_COOKIE+'='+legacy}})).status,403);
+  const basic='Basic '+Buffer.from('admin:'+rand()).toString('base64');
+  const withBasic=await rawGet({...navigation,cookie:SESSION_COOKIE+'='+legacy,authorization:basic});
+  assert.equal(withBasic.status,200);assert.match(await withBasic.text(),/Start pairing/);
+  assert.equal((await rawGet({...navigation,authorization:basic})).status,401);
+  assert.equal((await rawGet({...navigation,cookie:SESSION_COOKIE+'='+legacy,authorization:'Bearer '+rand()})).status,400);
+  assert.equal((await fetch(base+'/tenant/pair',{headers:{cookie:SESSION_COOKIE+'='+legacy,authorization:basic}})).status,400);
   assert.equal((await post('/tenant/pair/start',{intent:'pair'},SESSION_COOKIE+'='+legacy,'https://evil.invalid')).status,403);
   assert.equal((await post('/tenant/pair/start?workspaceId=other',{intent:'pair'})).status,400);
   const start=await post('/tenant/pair/start',{intent:'pair'});assert.equal(start.status,200);

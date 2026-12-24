@@ -7,7 +7,7 @@ import {createTenantSessionStore,assertTenantSessionRuntime} from './tenant-sess
 import {expectedSlackIdentity,verifiedSlackCommandIdentity} from './slack-tenant-identity.js';
 import {rawValid,sessionHash} from './dashboard-sessions.js';
 import {dashboardOrigin,exactOrigin,privateHeaders,readSessionCookie} from './dashboard-http-auth.js';
-import {hasDuplicateHeader,isOperator} from './safety.service.js';
+import {hasDuplicateHeader,isOperator,parseCredential} from './safety.service.js';
 import express from 'express';
 import {hasExplicitTenantSelector} from './legacy-tenant-boundary.js';
 
@@ -127,30 +127,40 @@ export function tenantCookie(req,name){
  }
  return value;
 }
+// Safe top-level navigation may arrive from a ChatGPT link. It cannot
+// mutate or authenticate: cookies still resolve through the existing gates.
+// Browser-cached Basic credentials are ignored (never a tenant authority).
+export const tenantDocumentNavigation=req=>req.method==='GET'&&req.get('sec-fetch-mode')==='navigate'&&req.get('sec-fetch-dest')==='document'&&/\btext\/html\b/i.test(req.get('accept')??'');
+export function tenantBrowserAuthorizationAllowed(req){
+ const value=req.get('authorization');
+ if(value===undefined)return true;
+ if(hasDuplicateHeader(req,'authorization')||!/^Basic /i.test(value)||!parseCredential(value))return false;
+ return tenantDocumentNavigation(req)||req.get('sec-fetch-site')==='same-origin';
+}
 function setCookie(res,name,value,age){res.append('Set-Cookie',name+'='+value+'; Path=/; Max-Age='+(value?age:0)+'; HttpOnly; Secure; SameSite=Strict');}
-function headers(res){return privateHeaders(res).set('Content-Security-Policy',"default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");}
-const page=(title,content)=>'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><link rel="stylesheet" href="/dashboard-assets/dashboard.css"></head><body><main id="main"><section class="panel"><h1>'+title+'</h1>'+content+'</section></main></body></html>';
-const fail=(res,status)=>headers(res).status(status).send(page('Tenant pairing unavailable','<p>Unable to complete the request. Restart pairing if necessary.</p>'));
+function headers(res){return privateHeaders(res).set('Referrer-Policy','same-origin').set('Content-Security-Policy',"default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");}
+const page=(title,content)=>'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><link rel="stylesheet" href="/dashboard-assets/dashboard.css"></head><body><main id="main" class="tenant-pair-main"><section class="panel tenant-pair-card"><p class="eyebrow">PRIVATE WORKSPACE · OWNER VERIFICATION</p><h1>'+title+'</h1>'+content+'</section></main></body></html>';
+const fail=(res,status)=>headers(res).status(status).send(page('Tenant pairing unavailable','<p>Unable to complete the request. Return to the owner dashboard and use the private pairing link to restart if necessary.</p><p><a href="/dashboard">Return to dashboard</a></p><p><a href="/tenant/pair">Restart pairing</a></p>'));
 const fields=(body,keys)=>body&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).length===keys.length&&keys.every(k=>Object.hasOwn(body,k));
 export function registerTenantPairingRoutes(app,controller,legacyAuth,env=process.env,{dataAvailable=()=>false}={}){
  if(!controller)return;
  const gate=(req,res,next)=>{
   headers(res);
   if(!controller.ready())return res.status(404).end();
-  if(req.originalUrl.includes('?')||hasExplicitTenantSelector(req)||req.get('authorization')!==undefined||hasDuplicateHeader(req,'cookie')||hasDuplicateHeader(req,'origin'))return fail(res,400);
-  if(req.method==='GET'&&req.get('sec-fetch-site')!==undefined&&req.get('sec-fetch-site')!=='same-origin'&&req.get('sec-fetch-site')!=='none')return fail(res,403);
+  if(req.originalUrl.includes('?')||hasExplicitTenantSelector(req)||!tenantBrowserAuthorizationAllowed(req)||hasDuplicateHeader(req,'cookie')||hasDuplicateHeader(req,'origin'))return fail(res,400);
+  if(req.method==='GET'&&req.get('sec-fetch-site')!==undefined&&req.get('sec-fetch-site')!=='same-origin'&&req.get('sec-fetch-site')!=='none'&&!(req.path==='/tenant/pair'&&tenantDocumentNavigation(req)))return fail(res,403);
   return next();
  };
  const owner=(req,res,next)=>req.dashboardSession===true&&req.dashboardRole==='owner'&&rawValid(readSessionCookie(req).value)?next():fail(res,403);
  const parser=express.urlencoded({extended:false,limit:'512b',parameterLimit:3});
  const post=(req,res,next)=>exactOrigin(req,env)&&req.is('application/x-www-form-urlencoded')&&!hasDuplicateHeader(req,'content-type')?parser(req,res,err=>err?fail(res,400):next()):fail(res,403);
  const expected=()=>{const c=controller.config();return '<p>Expected Slack workspace: <strong>'+c.team+'</strong>; owner: <strong>'+c.actor+'</strong>.</p>';};
- app.get('/tenant/pair',gate,legacyAuth,owner,(_req,res)=>res.send(page('Pair verified workspace',expected()+'<p>Only start pairing from your own browser and private Slack channel. Never share either code.</p><form method="post" action="/tenant/pair/start"><input type="hidden" name="intent" value="pair"><button>Start pairing</button></form>')));
+ app.get('/tenant/pair',gate,legacyAuth,owner,(_req,res)=>headers(res).send(page('Pair verified workspace',expected()+'<p>Only start pairing from your own browser and private Slack channel. Never share either code.</p><form method="post" action="/tenant/pair/start"><input type="hidden" name="intent" value="pair"><button class="check-primary" type="submit">Start pairing</button></form>')));
  app.post('/tenant/pair/start',gate,post,legacyAuth,owner,(req,res)=>{
   if(!fields(req.body,['intent'])||req.body.intent!=='pair')return fail(res,400);
   const binder=controller.begin(readSessionCookie(req).value);if(!binder)return fail(res,429);
   setCookie(res,PAIR_COOKIE,binder,300);
-  return res.send(page('Confirm private Slack pairing',expected()+'<p>In the configured private Slack channel, personally run the following command. Never send it to anyone else.</p><pre>/analyze pair '+binder+'</pre><form method="post" action="/tenant/pair/exchange"><label for="code">Private one-time challenge</label><input id="code" name="code" autocomplete="off" required maxlength="43"><label><input type="checkbox" name="confirm" value="yes" required> I initiated this pairing and the workspace and owner above are mine.</label><button>Confirm pairing</button></form>'));
+  return headers(res).send(page('Confirm private Slack pairing',expected()+'<p>In the configured private Slack channel, personally run the following command. Never send it to anyone else.</p><pre>/analyze pair '+binder+'</pre><form method="post" action="/tenant/pair/exchange"><label for="code">Private one-time challenge</label><input id="code" name="code" type="text" spellcheck="false" autocapitalize="none" autocomplete="off" required maxlength="43"><label><input type="checkbox" name="confirm" value="yes" required> I initiated this pairing and the workspace and owner above are mine.</label><button class="check-primary" type="submit">Confirm pairing</button></form>'));
  });
  app.post('/tenant/pair/exchange',gate,post,legacyAuth,owner,async(req,res)=>{
   if(!fields(req.body,['code','confirm'])||req.body.confirm!=='yes'||!rawValid(req.body.code))return fail(res,400);
@@ -160,7 +170,7 @@ export function registerTenantPairingRoutes(app,controller,legacyAuth,env=proces
  });
  app.get('/tenant/session',gate,async(req,res)=>{
   const resolved=await controller.resolve(tenantCookie(req,TENANT_COOKIE));if(!resolved)return fail(res,401);
-  return res.send(page('Verified workspace session',expected()+'<p>Role: owner. No workflow execution or provider routing is enabled.</p>'+(dataAvailable()?'<p><a href="/tenant/data">Open tenant operations console</a></p>':'')+'<form method="post" action="/tenant/session/logout"><input type="hidden" name="intent" value="logout"><button>Sign out</button></form>'));
+  return headers(res).send(page('Verified workspace session',expected()+'<p>Role: owner. No workflow execution or provider routing is enabled.</p>'+(dataAvailable()?'<p><a href="/tenant/data">Open tenant operations console</a></p>':'')+'<form method="post" action="/tenant/session/logout"><input type="hidden" name="intent" value="logout"><button class="reset" type="submit">Sign out</button></form>'));
  });
  app.get('/tenant/session/status',gate,async(req,res)=>{
   const resolved=await controller.resolve(tenantCookie(req,TENANT_COOKIE));if(!resolved)return res.status(401).json({status:'unavailable'});
