@@ -227,6 +227,96 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
    await p.query('DROP ROLE IF EXISTS '+role).catch(()=>{});
   }
  }
+ // Dormant tenant browser sessions: distinct ordinary login, fake SDK evidence,
+ // two tenants, one-time browser binding and generation invalidation.
+ {
+  const {createTenantSessionStore,assertTenantSessionRuntime}=await import('../src/services/tenant-sessions.js');
+  const {verifiedSlackCommandIdentity}=await import('../src/services/slack-tenant-identity.js');
+  const {randomBytes}=await import('node:crypto');const {default:pg}=await import('pg');
+  const token=()=>randomBytes(32).toString('base64url');
+  const identity=(team,actor)=>{
+   const env={SLACK_PRIVATE_CHANNEL_ID:'CSESSIONFIXTURE',SLACK_OPERATOR_IDS:actor};
+   const command={command:'/analyze',team_id:team,user_id:actor,channel_id:env.SLACK_PRIVATE_CHANNEL_ID};
+   const context={teamId:team,userId:actor,botId:'BSESSIONFIXTURE',botUserId:'USESSIONBOT',isEnterpriseInstall:false};
+   const auth={ok:true,team_id:team,user_id:context.botUserId,bot_id:context.botId};
+   const channel={ok:true,channel:{id:command.channel_id,is_private:true,is_member:true,is_ext_shared:false,is_shared:false,is_org_shared:false,is_im:false,is_mpim:false,is_archived:false}};
+   return verifiedSlackCommandIdentity(command,context,auth,channel,env);
+  };
+  const a=()=>identity('TSESSIONFIXTUREA','USESSIONFIXTURE'),b=()=>identity('TSESSIONFIXTUREB','USESSIONFIXTURE'),
+   missing=()=>identity('TSESSIONSTRANGER','USESSIONFIXTURE');
+  const x=a(),y=b(),actor=x.principalId;
+  const role='tenant_session_lab_'+randomUUID().replaceAll('-','');
+  const local=new URL(raw);local.username=role;local.password=randomBytes(32).toString('hex');
+  const ordinary=new pg.Pool({connectionString:local.toString(),ssl:false,max:2});
+  try{
+   await p.query('CREATE ROLE '+role+' LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD '+ "'"+local.password+"'");
+   await p.query('GRANT USAGE ON SCHEMA agent_tenant TO '+role);
+   await p.query('GRANT SELECT ON agent_tenant.workspaces,agent_tenant.memberships TO '+role);
+   await p.query('GRANT SELECT,INSERT,UPDATE ON agent_tenant.login_challenges,agent_tenant.browser_sessions TO '+role);
+   await p.query("INSERT INTO agent_tenant.workspaces(id,state) VALUES($1,'active'),($2,'active')",[x.workspaceId,y.workspaceId]);
+   await p.query("INSERT INTO agent_tenant.memberships(workspace_id,principal_id,role,state) VALUES($1,$3,'owner','active'),($2,$4,'viewer','active')",[x.workspaceId,y.workspaceId,actor,y.principalId]);
+   const store=createTenantSessionStore(ordinary),binder=token(),other=token();
+   await assert.rejects(createTenantSessionStore(p).resolve(token()),/privilege check failed/);
+   assert.deepEqual(await store.issueChallenge({...x},binder),{status:'denied'});
+   assert.deepEqual(await store.issueChallenge(missing(),binder),{status:'denied'});
+   const issued=await store.issueChallenge(x,binder);assert.equal(issued.status,'issued');
+   assert.deepEqual(await store.issueChallenge(x,binder),{status:'denied'});
+   assert.deepEqual(await store.exchange(issued.code,other),{status:'denied'});
+   const proof=await Promise.all(Array.from({length:8},()=>store.exchange(issued.code,binder)));
+   assert.equal(proof.filter(r=>r.status==='issued').length,1);assert.equal(proof.filter(r=>r.status==='denied').length,7);
+   const auth=proof.find(r=>r.status==='issued').token;
+   assert.deepEqual(await store.resolve(auth),{status:'verified',identity:x,role:'owner'});
+   const issuedB=await store.issueChallenge(y,other);assert.equal(issuedB.status,'issued');
+   const authB=(await store.exchange(issuedB.code,other)).token;
+   assert.deepEqual(await store.resolve(authB),{status:'verified',identity:y,role:'viewer'});
+   assert.deepEqual(await store.resolve(token()),{status:'denied'});
+   assert.deepEqual(await store.exchange(issued.code,binder),{status:'denied'});
+   // Stored digests are not raw bearer credentials.
+   const persisted=await p.query('SELECT credential_hash FROM agent_tenant.browser_sessions WHERE workspace_id=$1',[x.workspaceId]);
+   assert.notEqual(persisted.rows[0].credential_hash,auth);
+   assert.deepEqual(await store.resolve(persisted.rows[0].credential_hash),{status:'denied'});
+   assert.equal((await ordinary.query('SELECT count(*)::int AS n FROM agent_tenant.browser_sessions')).rows[0].n,0);
+   const c=await ordinary.connect();
+   try{
+    await c.query('BEGIN');
+    await c.query("SELECT set_config('slack_agent.tenant_workspace',$1,true),set_config('slack_agent.tenant_principal',$2,true)",[x.workspaceId,actor]);
+    assert.equal((await c.query('SELECT * FROM agent_tenant.browser_sessions WHERE workspace_id=$1',[y.workspaceId])).rowCount,0);
+    assert.equal((await c.query('UPDATE agent_tenant.browser_sessions SET revoked=true WHERE workspace_id=$1',[y.workspaceId])).rowCount,0);
+    await c.query('COMMIT');
+   }finally{await c.query('ROLLBACK').catch(()=>{});c.release();}
+   // Fresh authorization and generation: role change/reversal or suspension/
+   // reactivation must not resurrect old challenges or sessions.
+   await p.query("UPDATE agent_tenant.memberships SET role='admin' WHERE workspace_id=$1 AND principal_id=$2",[x.workspaceId,actor]);
+   assert.deepEqual(await store.resolve(auth),{status:'denied'});
+   await p.query("UPDATE agent_tenant.memberships SET role='owner' WHERE workspace_id=$1 AND principal_id=$2",[x.workspaceId,actor]);
+   assert.deepEqual(await store.resolve(auth),{status:'denied'});
+   const beforeSuspend=await store.issueChallenge(a(),binder);
+   await p.query("UPDATE agent_tenant.workspaces SET state='suspended' WHERE id=$1",[x.workspaceId]);
+   await p.query("UPDATE agent_tenant.workspaces SET state='active' WHERE id=$1",[x.workspaceId]);
+   assert.deepEqual(await store.exchange(beforeSuspend.code,binder),{status:'denied'});
+   const next=await store.issueChallenge(a(),binder),fresh=(await store.exchange(next.code,binder)).token;
+   assert.deepEqual(await store.resolve(fresh),{status:'verified',identity:x,role:'owner'});
+   const replacement=await store.issueChallenge(a(),binder),replacementToken=(await store.exchange(replacement.code,binder)).token;
+   assert.deepEqual(await store.resolve(fresh),{status:'denied'});
+   assert.deepEqual(await store.revoke(replacementToken),{status:'revoked'});
+   assert.deepEqual(await store.resolve(replacementToken),{status:'denied'});
+   assert.deepEqual(await store.resolve(authB),{status:'verified',identity:y,role:'viewer'});
+   const expired=await store.issueChallenge(a(),binder);
+   await p.query("UPDATE agent_tenant.login_challenges SET expires_at=clock_timestamp()-INTERVAL '1 second' WHERE workspace_id=$1",[x.workspaceId]);
+   assert.deepEqual(await store.exchange(expired.code,binder),{status:'denied'});
+   await p.query("UPDATE agent_tenant.browser_sessions SET expires_at=clock_timestamp()-INTERVAL '1 second' WHERE workspace_id=$1",[y.workspaceId]);
+   assert.deepEqual(await store.resolve(authB),{status:'denied'});
+   await p.query('GRANT SELECT ON agent_tenant.workspace_preferences TO '+role);
+   await assert.rejects(store.resolve(authB),/privilege check failed/);
+   await p.query('REVOKE SELECT ON agent_tenant.workspace_preferences FROM '+role);
+   const check=await ordinary.connect();try{await assertTenantSessionRuntime(check);}finally{check.release();}
+  }finally{
+   await ordinary.end();
+   await p.query('REVOKE ALL ON agent_tenant.login_challenges,agent_tenant.browser_sessions,agent_tenant.workspaces,agent_tenant.memberships,agent_tenant.workspace_preferences FROM '+role).catch(()=>{});
+   await p.query('REVOKE USAGE ON SCHEMA agent_tenant FROM '+role).catch(()=>{});
+   await p.query('DROP ROLE IF EXISTS '+role).catch(()=>{});
+  }
+ }
  // Signed GitHub evidence store: all fixtures are fictional and local.
  {
   const {createGithubReleaseStore,readGithubReleaseEvidence}=await import('../src/services/github-release-events.js');
