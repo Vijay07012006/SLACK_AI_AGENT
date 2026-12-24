@@ -1,0 +1,37 @@
+# Tenant isolation migration
+
+The production deployment is one verified Slack workspace. The separate read-only identity check is **not** a SaaS login or a data-routing layer. Never treat a shared dashboard credential or a channel hash as a tenant principal. This migration is additive, staged and reversible; the legacy deployment remains functional until a separate verified cutover.
+
+## Boundary inventory
+
+| Surface | Current trust / storage | Required migration before multi-workspace activation |
+| --- | --- | --- |
+| Static dashboard assets, fictional demo, health/readiness | Public static or service-level status | Keep separate from tenant data; no workspace identifiers or records |
+| Login/logout, passkeys, sessions | Shared owner/viewer credentials; dashboard session, identity/challenge/budget tables | Verified principal-bound sessions, workspace selection from membership only, per-principal rate budget and revocation |
+| Dashboard/status, diagnostics, operation proposals/execution | Legacy aggregate and global `member_analyses`, `operations_qa_runs`, `operations_action_proposals`, `operations_action_executions` | Preserve/quarantine historical data; explicitly assign verified ownership; use composite workspace keys, role-aware reads and execution transitions |
+| Durable jobs | Global `durable_jobs`; worker/lease fencing | Workspace FK, composite idempotency and lease keys, quotas, provider routing |
+| Workspace preferences | Verified private-channel hash, `workspace_preferences` explicit predicate and RLS | Verified workspace UUID and membership-bound transaction; no caller namespace |
+| Workflow design/runs | Channel-derived namespace; `workspace_workflow_templates`, `workspace_workflow_runs` | Tenant-owned definitions and immutable run versions; composite keys, per-tenant capacities, fresh authorization per transition |
+| Incident and observation panels, knowledge/evaluation/connector reads | Namespace-scoped `workspace_incidents`, `workspace_incident_timeline`, `workspace_observation_history`, `workspace_evaluations`; legacy diagnostics mixed in | Scope all evidence sources, parent/child composite keys, cross-tenant denial on search, aggregates, caches and history |
+| GitHub webhook | Fixed repository/signature, `github_release_events` | Bind verified installation/repository ID to one tenant before event consumption; per-installation replay key, per-tenant quota |
+| Slack OAuth | Fixed team configuration, encrypted `workspace_oauth_attempts` and `workspace_oauth_quarantine` | Verified installation lifecycle and separate token routing; never auto-promote quarantine |
+| Slack commands and historical actions | Existing Socket Mode bot/private-channel operator allowlist; isolated `agent_tenant.workspaces`, `agent_tenant.memberships` for access check | Verified installation, workspace/principal and role at every handler; disable legacy member processing until consent |
+| Provider integrations | Fixed environment configuration, status-only synthetic QA | Separate scoped credentials, capability registry, consent and explicit approval; no shared external writes |
+
+Legacy namespace tables frequently use **global** slots or unique keys. This bounds one deployment but creates shared capacity and potential identifier collisions across tenants. Do not reuse these tables as a multi-tenant data model. Ordinary PostgreSQL roles with RLS must be tested directly; a table owner or BYPASSRLS login is not sufficient proof.
+
+## First release: reject explicit tenant selection in legacy HTTP
+
+The outer middleware blocks tenant, workspace, principal, team and organization selectors in request headers or query keys, including common encoded and nested forms, before session lookup, database work or external calls. Existing fixed routes and Slack OAuth's code/state callback remain compatible. The response is fixed and non-cacheable, with no identifier echo. This is defense in depth, not authentication and not evidence that every future alias is blocked. Existing endpoint-specific body schemas, auth, origin, signatures and scope guards are still required. No user-controlled value is used to route tenant data.
+
+The optional `TENANT_ROUTING_MODE` accepts only `single_workspace` (default). Unknown modes refuse startup instead of silently advertising tenant routing. This is independent of the verified `TENANT_ACCESS_ENABLED` read-only command.
+
+## Next implementation gates
+
+1. Inventory migration ownership and all read/write paths; introduce new tenant-keyed data tables separately from legacy public tables. Use workspace UUID foreign keys; composite child references and idempotency keys; restrictive RLS with explicit predicate and no runtime owner or bypass grants.
+2. Define a dedicated authenticated session/installation identity adapter. Use an ordinary dedicated database login. Reauthorize each read/write within its transaction, including membership state/role and request/propose/approve/execute separation. Dynamic caller identifiers must never be trusted. Test same identifiers in two tenants, concurrent use, revoked memberships, suspended workspaces, no context, credential drift, and cross-tenant denial.
+3. Prove backfill mapping from independently verified installation/ownership; quarantine ambiguous legacy rows rather than inventing a tenant. Backfill in an isolated copy with counts, constraints and restore drill; no live deletion or production credentials in tests.
+4. Migrate routes in groups (preferences, templates/runs, evidence/diagnostics, auth/session, webhooks, workers), validate all route coverage. Introduce per-installation OAuth and secret keys with revocation and no fallback to the legacy token.
+5. Only after the entire read/write and routing proof, pilot a consenting second workspace with a real isolated installation. Preserve a rollback path and keep member analysis/outreach disabled without explicit consent.
+
+Current rollback: revert the application change; no database schema, data, credentials, privileges, provider scopes or activation flags are changed by this first release. Test positive current requests and adversarial selector requests before rollout.

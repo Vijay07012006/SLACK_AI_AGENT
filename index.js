@@ -1,3 +1,4 @@
+import {legacyTenantBoundary,assertSingleWorkspaceMode} from './src/services/legacy-tenant-boundary.js';
 import {registerSlackOAuthRoutes} from './src/services/slack-oauth-readiness.js';
 import {registerConnectorCatalog} from './src/services/connector-catalog.js';
 import {registerObservationHistory} from './src/services/observation-history.js';
@@ -46,6 +47,7 @@ dotenv.config();
 
 // ---------- Environment validation ----------
 function validateEnvironment() {
+assertSingleWorkspaceMode();
 const requiredEnvVars = [
   "SLACK_BOT_TOKEN",
   "SLACK_SIGNING_SECRET",
@@ -277,6 +279,7 @@ export class SlackAIAgent {
   setupExpress() {
     observabilityFor(this);
     this.app.disable("x-powered-by");
+    this.app.use(legacyTenantBoundary);
     registerDashboardAssets(this.app);
     const sessionStore=this.dashboardSessionStore??createDashboardSessionStore(this.pool);
     const auth=(allowViewer=false)=>sessionDashboardAuth(sessionStore,process.env,{allowViewer});
