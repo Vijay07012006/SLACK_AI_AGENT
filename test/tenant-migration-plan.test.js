@@ -31,3 +31,13 @@ test('invalid mapping, shape, input, duplicate identifiers and capacity fail clo
  const result=planLegacyMigration(proof(),{preferences:[],templates:[a]},{preferencesPresent:false,templateIds:Array.from({length:10},()=>randomUUID())});
  assert.equal(result.counts.capacityBlocked,1);assert.equal(result.imports.templates.length,0);
 });
+
+test('review digest binds canonical target inventory even when candidates and counts do not change',()=>{
+ const p=proof(),snapshot={preferences:[],templates:[row(p.namespace)]};
+ const a=randomUUID(),b=randomUUID(),c=randomUUID();
+ const one=planLegacyMigration(p,snapshot,{preferencesPresent:false,templateIds:[a,b]});
+ const reordered=planLegacyMigration(proof(),snapshot,{preferencesPresent:false,templateIds:[b,a]});
+ const changed=planLegacyMigration(proof(),snapshot,{preferencesPresent:false,templateIds:[a,c]});
+ assert.deepEqual(one.imports,changed.imports);assert.deepEqual(one.counts,changed.counts);
+ assert.equal(one.digest,reordered.digest);assert.notEqual(one.digest,changed.digest);
+});

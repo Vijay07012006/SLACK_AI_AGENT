@@ -66,5 +66,5 @@ export function planLegacyMigration(proof,snapshot,target){
  // Internal review evidence only: digest binds exact target and proposed values;
  // public report must retain counts/status, not IDs or hashes.
  return Object.freeze({status:'review_required',workspaceId:proof.workspaceId,principalId:proof.principalId,imports,counts,
-  digest:safeHash({workspaceId:proof.workspaceId,principalId:proof.principalId,imports,counts})});
+  digest:safeHash({workspaceId:proof.workspaceId,principalId:proof.principalId,target:{preferencesPresent:target.preferencesPresent,templateIds:[...target.templateIds].sort()},imports,counts})});
 }
