@@ -310,6 +310,37 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
    await assert.rejects(store.resolve(authB),/privilege check failed/);
    await p.query('REVOKE SELECT ON agent_tenant.workspace_preferences FROM '+role);
    const check=await ordinary.connect();try{await assertTenantSessionRuntime(check);}finally{check.release();}
+   // Exercise the actual pairing adapter against the real ordinary-role
+   // session store and a loopback Express server, with only synthetic SDK facts.
+   const {createTenantPairingController,registerTenantPairingRoutes,pairingConfiguration,PAIR_COOKIE,TENANT_COOKIE}=await import('../src/services/tenant-pairing.js');
+   const {SESSION_COOKIE}=await import('../src/services/dashboard-http-auth.js');
+   const env={TENANT_PAIRING_ENABLED:'true',TENANT_PAIRING_TEAM_ID:'TSESSIONFIXTUREA',TENANT_PAIRING_OWNER_SLACK_ID:'USESSIONFIXTURE',TENANT_PAIRING_APP_ID:'APAIRFIXTURE',SLACK_PRIVATE_CHANNEL_ID:'CSESSIONFIXTURE',SLACK_OPERATOR_IDS:'USESSIONFIXTURE',DASHBOARD_ORIGIN:'https://agent.example.invalid'};
+   const command={command:'/analyze',team_id:env.TENANT_PAIRING_TEAM_ID,user_id:env.TENANT_PAIRING_OWNER_SLACK_ID,api_app_id:env.TENANT_PAIRING_APP_ID,channel_id:env.SLACK_PRIVATE_CHANNEL_ID};
+   const sdk={teamId:command.team_id,userId:command.user_id,botId:'BSESSIONFIXTURE',botUserId:'USESSIONBOT',isEnterpriseInstall:false};
+   const sdkAuth={ok:true,team_id:command.team_id,user_id:sdk.botUserId,bot_id:sdk.botId};
+   const channel={ok:true,channel:{id:command.channel_id,is_private:true,is_member:true,is_ext_shared:false,is_shared:false,is_org_shared:false,is_im:false,is_mpim:false,is_archived:false}};
+   const agent={ready:true,privateChannelVerified:true,slackConnected:true,tenantPairingRuntime:{verified:true,config:pairingConfiguration(env),store},webClient:{auth:{test:async()=>sdkAuth},conversations:{info:async()=>channel}}};
+   const ctrl=createTenantPairingController(agent,env),legacy=token(),testApp=express();
+   const legacyAuth=(req,res,next)=>{if(!String(req.headers.cookie).includes(SESSION_COOKIE+'='+legacy))return res.sendStatus(401);req.dashboardSession=true;req.dashboardRole='owner';next();};
+   registerTenantPairingRoutes(testApp,ctrl,legacyAuth,env);
+   const server=testApp.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
+   try{
+    const url='http://127.0.0.1:'+server.address().port;
+    const oldCookie=SESSION_COOKIE+'='+legacy;
+    const post=(path,form,cookie)=>fetch(url+path,{method:'POST',headers:{origin:env.DASHBOARD_ORIGIN,'content-type':'application/x-www-form-urlencoded',cookie},body:new URLSearchParams(form),redirect:'manual'});
+    const start=await post('/tenant/pair/start',{intent:'pair'},oldCookie);assert.equal(start.status,200);
+    const bnd=/^__Host-slack-agent-tenant-pair=([A-Za-z0-9_-]{43});/.exec(start.headers.get('set-cookie'))?.[1];assert.ok(bnd);
+    const challenge=await ctrl.slack(command,sdk,bnd);assert.ok(challenge);
+    const pairCookie=oldCookie+'; '+PAIR_COOKIE+'='+bnd;
+    const response=await post('/tenant/pair/exchange',{code:challenge,confirm:'yes'},pairCookie);assert.equal(response.status,303);
+    const tenant=response.headers.getSetCookie().find(s=>s.startsWith(TENANT_COOKIE+'=')).split(';')[0];
+    const get=()=>fetch(url+'/tenant/session/status',{headers:{cookie:tenant}});
+    assert.deepEqual(await (await get()).json(),{status:'verified',role:'owner'});
+    assert.equal((await post('/tenant/pair/exchange',{code:challenge,confirm:'yes'},pairCookie)).status,403);
+    assert.equal((await post('/tenant/session/logout',{intent:'logout'},tenant)).status,303);
+    assert.equal((await get()).status,401);
+   }finally{await new Promise(r=>server.close(r));}
+
   }finally{
    await ordinary.end();
    await p.query('REVOKE ALL ON agent_tenant.login_challenges,agent_tenant.browser_sessions,agent_tenant.workspaces,agent_tenant.memberships,agent_tenant.workspace_preferences FROM '+role).catch(()=>{});

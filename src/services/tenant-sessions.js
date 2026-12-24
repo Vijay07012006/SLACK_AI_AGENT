@@ -121,11 +121,11 @@ export function createTenantSessionStore(pool){
  }
  return {
   // The binder is a random browser nonce, not caller-selected identity.
-  async issueChallenge(identity,binder){
+  async issueChallenge(identity,binder,{ownerOnly=false}={}){
    if(!rawValid(binder)||!consumeVerifiedSessionIdentity(identity))return DENIED();
    return tx(false,async c=>{
     const {workspaceId:w,principalId:p}=identity;await context(c,w,p);await lock(c,w,p);
-    const m=await membership(c,w,p);if(!m)return DENIED();
+    const m=await membership(c,w,p);if(!m||(ownerOnly&&m.role!=='owner'))return DENIED();
     const code=raw();
     const r=await q(c,`INSERT INTO agent_tenant.login_challenges(workspace_id,principal_id,credential_hash,binder_hash,workspace_generation,member_generation,expires_at)
      VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+INTERVAL '5 minutes')
@@ -135,7 +135,7 @@ export function createTenantSessionStore(pool){
     return r.rowCount===1?{status:'issued',code}:DENIED();
    });
   },
-  async exchange(code,binder){
+  async exchange(code,binder,{expectedIdentity=null,ownerOnly=false}={}){
    if(!rawValid(code)||!rawValid(binder))return DENIED();
    return tx(false,async c=>{
     const credential=hash('challenge',code),browser=hash('binder',binder);
@@ -144,8 +144,9 @@ export function createTenantSessionStore(pool){
      WHERE credential_hash=$1 AND binder_hash=$2 AND NOT used AND expires_at>clock_timestamp()`,[credential,browser]);
     if(r.rows.length!==1)return DENIED();
     const found=r.rows[0],w=found.workspace_id,p=found.principal_id;
+    if(expectedIdentity&&(expectedIdentity.workspaceId!==w||expectedIdentity.principalId!==p))return DENIED();
     await context(c,w,p);await lock(c,w,p);
-    if(!sameGeneration(found,await membership(c,w,p)))return DENIED();
+    const m=await membership(c,w,p);if(!sameGeneration(found,m)||(ownerOnly&&m.role!=='owner'))return DENIED();
     const claim=await q(c,`UPDATE agent_tenant.login_challenges SET used=true WHERE workspace_id=$1 AND principal_id=$2
      AND credential_hash=$3 AND binder_hash=$4 AND NOT used AND expires_at>clock_timestamp()
      AND workspace_generation=$5 AND member_generation=$6 RETURNING workspace_id`,[w,p,credential,browser,found.workspace_generation,found.member_generation]);
@@ -180,7 +181,7 @@ export function createTenantSessionStore(pool){
     return still.rowCount===1?{status:'verified',identity:Object.freeze({workspaceId:w,principalId:p}),role:m.role}:DENIED();
    });
   },
-  async revoke(token){
+  async revoke(token,{expectedIdentity=null,ownerOnly=false}={}){
    if(!rawValid(token))return DENIED();
    return tx(false,async c=>{
     const credential=hash('session',token);
@@ -188,8 +189,9 @@ export function createTenantSessionStore(pool){
     const r=await q(c,'SELECT workspace_id,principal_id FROM agent_tenant.browser_sessions WHERE credential_hash=$1 AND NOT revoked',[credential]);
     if(r.rows.length!==1)return DENIED();
     const {workspace_id:w,principal_id:p}=r.rows[0];
+    if(expectedIdentity&&(expectedIdentity.workspaceId!==w||expectedIdentity.principalId!==p))return DENIED();
     await context(c,w,p);await lock(c,w,p);
-    if(!await membership(c,w,p))return DENIED();
+    const m=await membership(c,w,p);if(!m||(ownerOnly&&m.role!=='owner'))return DENIED();
     const changed=await q(c,'UPDATE agent_tenant.browser_sessions SET revoked=true WHERE credential_hash=$1 AND workspace_id=$2 AND principal_id=$3 AND NOT revoked RETURNING workspace_id',[credential,w,p]);
     return changed.rowCount===1?{status:'revoked'}:DENIED();
    });

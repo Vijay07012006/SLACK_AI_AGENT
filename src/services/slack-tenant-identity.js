@@ -23,6 +23,8 @@ function id(domain,...parts){
  const s=b.toString('hex');return [s.slice(0,8),s.slice(8,12),s.slice(12,16),s.slice(16,20),s.slice(20)].join('-');
 }
 function keys(team,user){return Object.freeze({workspaceId:id('workspace',team),principalId:id('principal',team,user)});}
+// Configured identity is an expectation only, never a verified capability.
+export const expectedSlackIdentity=(team,user)=>teamId(team)&&userId(user)?keys(team,user):null;
 // Call only inside a trusted Bolt Socket Mode listener, not for arbitrary HTTP
 // request objects. auth.test and channel metadata must come from the existing
 // configured bot client. The checks bind the SDK actor to that installation.
