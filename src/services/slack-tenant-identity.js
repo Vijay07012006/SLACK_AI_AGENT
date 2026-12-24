@@ -10,6 +10,7 @@ const teamId=value=>typeof value==='string'&&/^T[A-Z0-9]{1,79}$/.test(value)&&va
 const userId=value=>typeof value==='string'&&/^U[A-Z0-9]{1,79}$/.test(value)&&value.trim()===value;
 const botId=value=>typeof value==='string'&&/^B[A-Z0-9]{1,79}$/.test(value)&&value.trim()===value;
 const verifiedBootstrapIdentities=new WeakSet();
+const verifiedSessionIdentities=new WeakMap();
 const neonHost=host=>typeof host==='string'&&/^ep-[a-z0-9-]+(?:\.[a-z0-9-]+)+\.neon\.tech$/.test(host);
 const noEnterprise=value=>value===undefined||value===null||value==='';
 const exactTeam=(auth)=>auth?.ok===true&&teamId(auth.team_id)&&userId(auth.user_id)&&botId(auth.bot_id)&&noEnterprise(auth.enterprise_id)&&auth.is_enterprise_install!==true&&auth.is_enterprise_install!=='true';
@@ -41,7 +42,19 @@ function commandIdentityFailure(command,context,auth,channel,env){
 }
 export function verifiedSlackCommandIdentity(command,context,auth,channel,env=process.env){
  if(commandIdentityFailure(command,context,auth,channel,env))return null;
- return keys(auth.team_id,command.user_id);
+ const identity=keys(auth.team_id,command.user_id);
+ verifiedSessionIdentities.set(identity,performance.now());
+ return identity;
+}
+
+// A short-lived, one-use in-process capability; cloned/request identities
+// cannot issue a browser challenge. The originating adapter must call the
+// verifier only with trusted SDK events and freshly fetched provider facts.
+export function consumeVerifiedSessionIdentity(identity){
+ if(!identity||typeof identity!=='object')return false;
+ const at=verifiedSessionIdentities.get(identity);
+ verifiedSessionIdentities.delete(identity);
+ return typeof at==='number'&&performance.now()-at<=60000;
 }
 
 // Provision only the explicitly selected workspace owner. Fresh responses from
