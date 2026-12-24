@@ -127,3 +127,43 @@ revocation between claim and settlement, actual expired lease becoming
 uncertain, actor-independent workspace budget exhaustion and independent quota
 in another workspace, direct scope/privilege restrictions and immutable
 terminal state. It uses no external evaluator or real credentials.
+
+## Step 3C — fixed, guarded internal readiness adapter
+
+A dormant `createTenantReadinessWorker(pool).runOnce(identity, runId)` adapter
+processes at most one existing scoped queued step. The identity/run must come
+from a trusted verified internal adapter; there is no global scan, automatic
+enqueue, timer, runtime role, HTTP route, scheduler or production worker.
+It claims through the existing atomic budget/lease mechanics and never returns
+the raw lease, a digest, identity, provider account or raw error.
+
+The fixed `evaluateAndSettle` path derives the step from the actual immutable
+tenant revision and stored dispatch index, not the claimed step string or a
+caller-provided result. It checks the exact lease digest/version, live
+requester/approver/workspace generations and active roles, then uses a bounded
+scope-bound SQL read which verifies the lease/intent is unexpired. For the
+**database** step that read is the entire deterministic readiness test: it proves
+the isolated scoped database path was reachable and authorized, nothing about
+external providers. The final authorization check and fenced settlement occur
+inside the same transaction. Every settled outcome, including a failed or
+uncertain terminal result, requires the exact unexpired lease at persistence.
+A changed or expired claim cannot advance an immutable step.
+
+**Release evidence** and **recorded diagnostics** intentionally fail unavailable
+until an independently verified tenant evidence reader/capability exists.
+Quarantined provider receipts are not active installation consent, a fresh
+provider health check, or a scoped worker credential. No legacy diagnostics,
+provider API, external message, arbitrary model-selected tool, or member data
+is read here. Exceptions or uncertain results are not automatically retried;
+the adapter may best-effort mark the exact lease uncertain, or let an abandoned
+lease expire fail-closed. This protects the attempt budget even on restart.
+
+The synthetic two-tenant ordinary-role PostgreSQL suite now exercises actual
+one-step worker invocation and database readiness, unsupported-evidence
+abstention, cross-tenant/stale/cancelled/revoked/expired lease denial, immutable
+step derivation and bounded sanitized result. No provider or evaluator callback
+is injected in the runtime path. To activate this engineering foundation in
+production, separately verify an actual consenting distinct requester/owner,
+trusted identity routing, worker role and scoped evidence capabilities as
+needed, and obtain explicit activation authorization. Single-owner
+self-approval remains impossible.

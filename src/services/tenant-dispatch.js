@@ -160,6 +160,20 @@ export function createTenantDispatchStore(pool){
   if(!i.active)return stop(c,w,r,d,'expired');
   return null;
  }
+ async function settleOutcome(c,w,r,i,d,claim,outcome){
+  const passed=outcome==='passed',stepIndex=d.step_index+(passed?1:0),stepAttempt=passed?0:d.step_attempt;
+  const next=outcome==='failed'||outcome==='uncertain'?outcome:
+   !passed&&(d.step_attempt>=2||d.attempts_used>=d.attempt_budget)?'failed':
+   stepIndex===d.step_count?'succeeded':'queued';
+  // Every outcome, including a negative/uncertain terminal result, uses
+  // the exact unexpired lease predicate. No late result can change state.
+  const x=await q(c,`UPDATE ${dispatch} d SET state=$4,step_index=$5,step_attempt=$6,claim_hash=NULL,lease_until=NULL,
+    next_attempt_at=clock_timestamp()+CASE WHEN $7 THEN INTERVAL '0 seconds' ELSE INTERVAL '5 seconds' END,
+    version=d.version+1,updated_at=clock_timestamp() FROM agent_tenant.workflow_execution_intents i
+    WHERE d.workspace_id=$1 AND d.run_id=$2 AND d.version=$3 AND d.state='running' AND d.claim_hash=$8 AND d.lease_until>clock_timestamp()
+    AND i.workspace_id=d.workspace_id AND i.run_id=d.run_id AND i.expires_at>clock_timestamp() RETURNING d.*`,[w,r,d.version,next,stepIndex,stepAttempt,passed||terminal(next),hash(claim.lease)]);
+  return x.rowCount===1?summary(x.rows[0]):{status:'denied'};
+ }
  return {
   enqueue:(identity,r)=>tx(identity,r,async(c,w,p,r,i)=>{
    if(i.requested_by!==p||!i.active||!await authorized(c,w,p,i))return {status:'denied'};
@@ -191,16 +205,34 @@ export function createTenantDispatchStore(pool){
     const d=await state(c,w,r);if(!d||d.state!=='running'||d.version!==claim.version||!sameHash(d.claim_hash,hash(claim.lease)))return {status:'denied'};
     const invalid=await validity(c,w,p,r,i,d);if(invalid)return invalid;
     if(!d.lease_valid)return stop(c,w,r,d,'uncertain');
-    if(outcome==='failed'||outcome==='uncertain')return stop(c,w,r,d,outcome);
-    const passed=outcome==='passed',stepIndex=d.step_index+(passed?1:0),stepAttempt=passed?0:d.step_attempt;
-    if(!passed&&(d.step_attempt>=2||d.attempts_used>=d.attempt_budget))return stop(c,w,r,d,'failed');
-    const next=stepIndex===d.step_count?'succeeded':'queued';
-    const x=await q(c,`UPDATE ${dispatch} d SET state=$4,step_index=$5,step_attempt=$6,claim_hash=NULL,lease_until=NULL,
-    next_attempt_at=clock_timestamp()+CASE WHEN $7 THEN INTERVAL '0 seconds' ELSE INTERVAL '5 seconds' END,
-    version=d.version+1,updated_at=clock_timestamp() FROM agent_tenant.workflow_execution_intents i
-    WHERE d.workspace_id=$1 AND d.run_id=$2 AND d.version=$3 AND d.state='running' AND d.claim_hash=$8 AND d.lease_until>clock_timestamp()
-    AND i.workspace_id=d.workspace_id AND i.run_id=d.run_id AND i.expires_at>clock_timestamp() RETURNING d.*`,[w,r,d.version,next,stepIndex,stepAttempt,passed,hash(claim.lease)]);
-    return x.rowCount===1?summary(x.rows[0]):{status:'denied'};
+    return settleOutcome(c,w,r,i,d,claim,outcome);
+   });
+  },
+  // Fixed worker path: only an active exact lease can reach a bounded
+  // scoped read. Never use a caller's claimed step/outcome or arbitrary tool.
+  // Evidence capabilities are deliberately not wired to this ordinary role.
+  evaluateAndSettle:(identity,r,claim)=>{
+   if(!claim||!raw(claim.lease)||!Number.isInteger(claim.version))return Promise.resolve({status:'invalid'});
+   return tx(identity,r,async(c,w,p,r,i)=>{
+    const d=await state(c,w,r);
+    if(!d||d.state!=='running'||d.version!==claim.version||!sameHash(d.claim_hash,hash(claim.lease)))return {status:'denied'};
+    const invalid=await validity(c,w,p,r,i,d);if(invalid)return invalid;
+    if(!d.lease_valid)return stop(c,w,r,d,'uncertain');
+    // The exact lease/due intent is checked again on the actual scoped probe.
+    // Read-only SQL is the entire database-readiness evaluator. No fetched
+    // content, provider credentials, model output or user-selected SQL.
+    const step=i.steps[d.step_index];
+    if(step!=='database'&&step!=='release_evidence'&&step!=='recorded_diagnostics')return stop(c,w,r,d,'uncertain');
+    const probe=await q(c,`SELECT true AS ready FROM ${dispatch} d JOIN agent_tenant.workflow_execution_intents i USING(workspace_id,run_id)
+       WHERE d.workspace_id=$1 AND d.run_id=$2 AND d.state='running' AND d.version=$3 AND d.claim_hash=$4
+       AND d.lease_until>clock_timestamp() AND i.expires_at>clock_timestamp()`,[w,r,d.version,hash(claim.lease)]);
+    if(probe.rowCount!==1||probe.rows[0].ready!==true)return {status:'denied'};
+    if(!await authorized(c,w,p,i))return stop(c,w,r,d,'revoked');
+    if(step==='database')return settleOutcome(c,w,r,i,d,claim,'passed');
+    // A stored provider receipt is not evidence of live provider readiness
+    // or consent. No scoped worker evidence capability is activated yet.
+    const ended=await settleOutcome(c,w,r,i,d,claim,'failed');
+    return ended.status==='failed'?{...ended,reason:'tenant_evidence_unavailable'}:ended;
    });
   },
   cancel:(identity,r)=>tx(identity,r,async(c,w,_p,r)=>{const d=await state(c,w,r);if(!d)return {status:'unavailable'};return terminal(d.state)?summary(d):stop(c,w,r,d,'cancelled');})

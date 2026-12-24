@@ -7,6 +7,7 @@ import {initTenantSessions} from '../src/services/tenant-sessions.js';
 import {initTenantWorkflows,createTenantWorkflowStore} from '../src/services/tenant-workflows.js';
 import {initTenantExecutionIntents,createTenantExecutionIntentStore} from '../src/services/tenant-execution-intents.js';
 import {initTenantDispatch,createTenantDispatchStore,assertTenantDispatchRuntime} from '../src/services/tenant-dispatch.js';
+import {createTenantReadinessWorker} from '../src/services/tenant-readiness-worker.js';
 const root=new URL(process.env.SLACK_AGENT_TEST_DATABASE_URI??'invalid:');
 if(!['postgres:','postgresql:'].includes(root.protocol)||root.hostname!=='127.0.0.1'||!/^\/slack_agent_test_[a-z0-9_]+$/.test(root.pathname)||root.search||root.hash)throw Error('Dedicated literal loopback test database required');
 const pool=u=>new pg.Pool({connectionString:u.toString(),ssl:false,max:5,connectionTimeoutMillis:3000});
@@ -86,9 +87,33 @@ test('real tenant dispatch scoped fencing, retry, cancellation, revocation, budg
   await delay(Math.max(0,31000-(Date.now()-leaseStart)));
   assert.equal((await store.claim(wa,abandoned)).status,'uncertain');
   assert.equal((await store.settle(wa,abandoned,abandonedClaim,'passed')).status,'denied');
+  // An actual fixed worker only returns bounded state, not its raw lease.
+  const worker=createTenantReadinessWorker(dispatchRole.p);
+  const realRun=await prepare(wa,ao,template);
+  const evaluated=await worker.runOnce(wa,realRun);
+  assert.deepEqual(evaluated,{status:'queued',stepIndex:1,stepAttempt:0,attemptsUsed:1});
+  assert.equal(Object.hasOwn(evaluated,'lease'),false);
+  assert.deepEqual(await worker.runOnce(wa,realRun),{status:'failed',stepIndex:1,stepAttempt:1,attemptsUsed:2,reason:'tenant_evidence_unavailable'});
+  assert.equal((await worker.runOnce(wa,realRun)).status,'failed');
+  const one=await prepare(wb,bo);assert.deepEqual(await worker.runOnce(wb,one),{status:'succeeded',stepIndex:1,stepAttempt:0,attemptsUsed:1});
+  const diag=randomUUID();assert.equal((await flow.createTemplate(ao,diag,['database','recorded_diagnostics'])).status,'created');
+  const diagRun=await prepare(wa,ao,diag);
+  assert.equal((await worker.runOnce(wa,diagRun)).status,'queued');
+  assert.equal((await worker.runOnce(wa,diagRun)).reason,'tenant_evidence_unavailable');
+  const before=await prepare(wa,ao);const beforeClaim=await store.claim(wa,before);
+  assert.equal((await store.evaluateAndSettle(wa,before,{...beforeClaim,version:beforeClaim.version+1})).status,'denied');
+  assert.equal((await store.evaluateAndSettle(wb,before,beforeClaim)).status,'denied');
+  assert.equal((await store.cancel(ao,before)).status,'cancelled');
+  assert.equal((await store.evaluateAndSettle(wa,before,beforeClaim)).status,'denied');
+  assert.equal((await store.evaluateAndSettle(wa,abandoned,abandonedClaim)).status,'denied');
+  const derived=await prepare(wa,ao);const derivedClaim=await store.claim(wa,derived);
+  // The claimed step is not caller-selected: even an adversarial extra field
+  // cannot change the immutable database-only evaluator.
+  assert.equal((await store.evaluateAndSettle(wa,derived,{...derivedClaim,step:'external_write'})).status,'succeeded');
   const revoked=await prepare(wa,ao);const rv=await store.claim(wa,revoked);
   await db.query("UPDATE agent_tenant.memberships SET state='revoked' WHERE workspace_id=$1 AND principal_id=$2",[a,approver]);
-  assert.equal((await store.settle(wa,revoked,rv,'passed')).status,'revoked');
+  assert.equal((await store.evaluateAndSettle(wa,revoked,rv)).status,'revoked');
+  assert.equal((await store.settle(wa,revoked,rv,'passed')).status,'denied');
   await db.query("UPDATE agent_tenant.memberships SET state='active' WHERE workspace_id=$1 AND principal_id=$2",[a,approver]);
   assert.equal((await store.claim(wa,revoked)).status,'revoked');
   const connection=await dispatchRole.p.connect();
@@ -122,11 +147,11 @@ test('real tenant dispatch scoped fencing, retry, cancellation, revocation, budg
   }finally{direct.release();}
   assert.equal((await store.inspect(wa2,over)).status,'queued');
   const still=await prepare(wb,bo);assert.equal((await store.claim(wb,still)).status,'claimed');
-  assert.equal((await db.query('SELECT used_attempts FROM agent_tenant.workflow_dispatch_budget WHERE workspace_id=$1',[b])).rows[0].used_attempts,2);
+  assert.equal((await db.query('SELECT used_attempts FROM agent_tenant.workflow_dispatch_budget WHERE workspace_id=$1',[b])).rows[0].used_attempts,3);
   await db.query('GRANT SELECT ON agent_tenant.workflow_approvals TO '+dispatchRole.role);
   await assert.rejects(store.claim(wa2,over),/privilege check failed/);
   await db.query('REVOKE SELECT ON agent_tenant.workflow_approvals FROM '+dispatchRole.role);
-  console.log('PASS distinct scope, concurrent claim, hashed lease, retry, stale lease, cancellation, uncertain expiry, revocation, real shared workspace budget and role drift; no evaluator or external call');
+  console.log('PASS distinct scope, concurrent claim, hashed lease, retry, stale lease, cancellation, uncertain expiry, revocation, real shared workspace budget, role drift, fixed scoped database worker and evidence abstention; no external call');
  }finally{
   for(const p of pools.reverse())await p.end();if(db)await db.end();
   if(created)await admin.query('DROP DATABASE '+name);
