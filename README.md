@@ -99,6 +99,7 @@ Start from [.env.example](.env.example) and the [operations runbook](docs/operat
 | [Tenant lifecycle](docs/tenant-lifecycle.md) | Review-only candidate planning and isolated logical restore rehearsal |
 | [Tenant Operations Studio](docs/tenant-operations-studio.md) | Scoped preference editing, visual workflow design and immutable proposals |
 | [Tenant controlled execution](docs/tenant-controlled-execution.md) | Dormant generation-bound authorization and execution safety gates |
+| [Tenant installation isolation](docs/tenant-installation-isolation.md) | Explicit installation consent and scoped credential isolation plan |
 | [Workspace authorization](docs/tenant-access.md) | Role matrix, isolated tenant access and opt-in verified owner check |
 | [GitHub release evidence](docs/github-release-events.md) | Optional signed CI event history, durable replay protection and safe activation |
 | [Durable workflow engine](docs/durable-workflows.md) | Versioned read-only steps, approval, due times and fenced recovery |
