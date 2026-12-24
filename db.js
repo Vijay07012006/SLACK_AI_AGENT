@@ -1,3 +1,4 @@
+import {initTenantInstallationVault} from './src/services/tenant-installation-vault.js';
 import {initTenantOAuthConsent} from './src/services/tenant-oauth-consent.js';
 import {initTenantDispatch} from './src/services/tenant-dispatch.js';
 import {initTenantExecutionIntents} from './src/services/tenant-execution-intents.js';
@@ -111,6 +112,7 @@ export async function initDatabase() {
     await initTenantMigrationReceipts(client);
     await initTenantProviderEvidence(client);
     await initTenantOAuthConsent(client);
+    await initTenantInstallationVault(client);
     await initGithubReleaseEvents(client);
     await initWorkflowRuns(client);
     await initWorkflowTemplates(client);
