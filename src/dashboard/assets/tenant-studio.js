@@ -25,7 +25,7 @@
    const options={method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{Accept:'application/json'},signal:AbortSignal.timeout(12000)};
    if(body!==undefined){options.headers['Content-Type']='application/json';options.body=JSON.stringify(body);}
    const res=await fetch(path,options);
-   if(res.status===401){ended=true;$('tenant-session-notice').hidden=false;$('tenant-session-label').textContent='Session unavailable';$('tenant-guard').dataset.state='expired';controls();return {code:401};}
+   if(res.status===401){ended=true;renderQuality();$('tenant-session-notice').hidden=false;$('tenant-session-label').textContent='Session unavailable';$('tenant-guard').dataset.state='expired';controls();return {code:401};}
    if(!res.headers.get('content-type')?.includes('application/json'))return {code:res.status};
    return {code:res.status,data:await res.json()};
   }catch{return {code:0};}
@@ -65,6 +65,11 @@
    list.append(li);
   });controls();
  }
+ function renderQuality(){
+  const rows=working&&!ended?working.proposals:null;
+  for(const [id,state] of [['tenant-quality-proposed','proposed'],['tenant-quality-approved','approval_recorded'],['tenant-quality-expired','expired']])$(id).textContent=rows?String(rows.filter(p=>p.state===state).length):'—';
+  $('tenant-quality-slots').textContent=rows?String(rows.length)+' / 50':'—';
+ }
  function renderWork(preferred=selected){
   const select=$('tenant-template');select.replaceChildren(el('option','New template'));
   select.firstChild.value='';
@@ -77,7 +82,7 @@
   if(!working)list.append(el('li','Workflow data unavailable.'));
   else if(!working.proposals.length)list.append(el('li','No proposals yet. Create a template, then propose its saved revision.'));
   else for(const p of working.proposals){const item=el('li');item.append(el('strong',labelState[p.state]+' · r'+p.revision),el('div','Workflow '+short(p.template_id)+' · '+p.steps.map(s=>labels[s][0]).join(' → ')));list.append(item);}
-  renderSteps();
+  renderQuality();renderSteps();
  }
  function renderPref(){
   $('tenant-metric-pref').textContent=pref?pref.observationMinutes+' min':'—';

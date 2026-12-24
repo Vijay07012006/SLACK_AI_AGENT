@@ -376,3 +376,16 @@ footer span{max-width:100ch}
 .tenant-guard[data-state="expired"]{background:#fff3f4;border-color:#efd6da}.tenant-guard[data-state="expired"] .tenant-guard-dot{background:#a63a42}
 .tenant-studio[data-density="compact"] .tenant-studio-grid .panel{padding:15px}.tenant-studio[data-density="compact"] .tenant-builder{padding:13px}.tenant-studio[data-density="compact"] .tenant-steps li{padding:8px}.tenant-studio[data-density="compact"] .tenant-field{margin-bottom:10px}.tenant-studio[data-density="compact"] .tenant-metrics .metric{padding:12px 16px}
 @media(max-width:400px){.tenant-step-actions{flex:1 0 100%;justify-content:flex-end}.tenant-step-copy{flex:1 1 calc(100% - 40px)}}
+
+/* Scoped quality evidence: fixed counters, clear unavailable states. */
+.tenant-quality{margin-top:20px}
+.tenant-quality-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:14px}
+.tenant-evidence-card{min-width:0;border:1px solid var(--line,#dce3eb);border-radius:12px;padding:16px}
+.tenant-evidence-card h3{font-size:1rem;margin:0 0 8px}
+.tenant-evidence-card .metric-value{font-size:1.75rem;line-height:1.2;display:block;margin-bottom:8px}
+.tenant-quality-list{list-style:none;padding:0;margin:12px 0;display:grid;gap:0}
+.tenant-quality-list li{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line,#dce3eb);font-size:.84rem;line-height:1.35}
+.tenant-quality-list li strong{text-align:right;flex-shrink:0;font-variant-numeric:tabular-nums}
+.tenant-quality-list li span{min-width:0;overflow-wrap:anywhere}
+@media(max-width:1050px){.tenant-quality-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:680px){.tenant-quality-grid{grid-template-columns:minmax(0,1fr)}}

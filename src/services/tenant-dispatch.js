@@ -9,6 +9,22 @@ const hash=x=>createHash('sha256').update('slack-agent:tenant-dispatch-lease:v1\
 const sameHash=(a,b)=>typeof a==='string'&&/^[a-f0-9]{64}$/.test(a)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
 const states=['queued','running','succeeded','failed','cancelled','expired','revoked','uncertain'];
 const terminal=s=>states.slice(2).includes(s);
+// Pure decision after the scoped transaction has verified actor and intent.
+// SQL constraints and the atomic daily budget trigger remain authoritative.
+export function tenantClaimDecision(d){
+ if(!d)return 'unavailable';
+ if(terminal(d.state))return d.state;
+ if(d.state==='running')return d.lease_valid?'busy':'uncertain';
+ if(d.state!=='queued')return 'uncertain';
+ if(!d.due)return 'not_due';
+ if(d.step_attempt>=2||d.attempts_used>=d.attempt_budget)return 'budget_exhausted';
+ return 'claim';
+}
+export function tenantReadinessDecision(step,probeReady){
+ if(!['database','release_evidence','recorded_diagnostics'].includes(step))return 'uncertain';
+ if(probeReady!==true)return 'denied';
+ return step==='database'?'passed':'evidence_unavailable';
+}
 const dispatch='agent_tenant.workflow_dispatch_state',budget='agent_tenant.workflow_dispatch_budget';
 const readers=['workspaces','memberships','workflow_execution_intents','workflow_revisions'];
 const writers=['workflow_dispatch_state','workflow_dispatch_budget'];
@@ -186,9 +202,9 @@ export function createTenantDispatchStore(pool){
   claim:(identity,r)=>tx(identity,r,async(c,w,p,r,i)=>{
    const d=await state(c,w,r);if(!d)return {status:'unavailable'};if(terminal(d.state))return summary(d);
    const invalid=await validity(c,w,p,r,i,d);if(invalid)return invalid;
-   if(d.state==='running')return d.lease_valid?{status:'busy'}:stop(c,w,r,d,'uncertain');
-   if(!d.due)return {status:'not_due'};
-   if(d.step_attempt>=2||d.attempts_used>=d.attempt_budget)return {status:'budget_exhausted'};
+   const decision=tenantClaimDecision(d);
+   if(decision==='uncertain')return stop(c,w,r,d,'uncertain');
+   if(decision!=='claim')return {status:decision};
    // The database transition trigger atomically charges the workspace budget.
    const lease=randomBytes(32).toString('base64url');
    const x=await q(c,`UPDATE ${dispatch} d SET state='running',step_attempt=step_attempt+1,attempts_used=attempts_used+1,claim_hash=$4,
@@ -222,13 +238,14 @@ export function createTenantDispatchStore(pool){
     // Read-only SQL is the entire database-readiness evaluator. No fetched
     // content, provider credentials, model output or user-selected SQL.
     const step=i.steps[d.step_index];
-    if(step!=='database'&&step!=='release_evidence'&&step!=='recorded_diagnostics')return stop(c,w,r,d,'uncertain');
+    if(tenantReadinessDecision(step,true)==='uncertain')return stop(c,w,r,d,'uncertain');
     const probe=await q(c,`SELECT true AS ready FROM ${dispatch} d JOIN agent_tenant.workflow_execution_intents i USING(workspace_id,run_id)
        WHERE d.workspace_id=$1 AND d.run_id=$2 AND d.state='running' AND d.version=$3 AND d.claim_hash=$4
        AND d.lease_until>clock_timestamp() AND i.expires_at>clock_timestamp()`,[w,r,d.version,hash(claim.lease)]);
-    if(probe.rowCount!==1||probe.rows[0].ready!==true)return {status:'denied'};
+    const decision=tenantReadinessDecision(step,probe.rowCount===1&&probe.rows[0].ready===true);
+    if(decision==='denied')return {status:'denied'};
     if(!await authorized(c,w,p,i))return stop(c,w,r,d,'revoked');
-    if(step==='database')return settleOutcome(c,w,r,i,d,claim,'passed');
+    if(decision==='passed')return settleOutcome(c,w,r,i,d,claim,'passed');
     // A stored provider receipt is not evidence of live provider readiness
     // or consent. No scoped worker evidence capability is activated yet.
     const ended=await settleOutcome(c,w,r,i,d,claim,'failed');
