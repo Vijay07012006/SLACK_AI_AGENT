@@ -1,3 +1,4 @@
+import {createOptionalTenantPairing,createTenantPairingController,registerTenantPairingRoutes} from './src/services/tenant-pairing.js';
 import {legacyTenantBoundary,assertSingleWorkspaceMode} from './src/services/legacy-tenant-boundary.js';
 import {registerSlackOAuthRoutes} from './src/services/slack-oauth-readiness.js';
 import {registerConnectorCatalog} from './src/services/connector-catalog.js';
@@ -122,6 +123,8 @@ export class SlackAIAgent {
     this.autonomousEnabled = false;
     this.pool = pool;
     this.tenantRuntime = createOptionalTenantRuntime();
+    this.tenantPairingRuntime=createOptionalTenantPairing();
+    this.tenantPairingController=createTenantPairingController(this);
     logger.info("Tenant access startup: "+(process.env.TENANT_ACCESS_ENABLED!=='true'?'disabled':this.tenantRuntime?'configured':'invalid_configuration'));
     this.dependencies = {analyzeWithAI};
     logger.info(`Autonomous Decision Engine enabled: ${this.autonomousEnabled}`);
@@ -183,6 +186,12 @@ export class SlackAIAgent {
       };
       try {
         const text = (command.text || "").trim();
+        if (/^pair(?:\s|$)/i.test(text)) {
+          const match=/^pair ([A-Za-z0-9_-]{43})$/.exec(text);
+          const code=match?await this.tenantPairingController?.slack(command,context,match[1]):null;
+          await say(code?{text:"One-time browser challenge: "+code+". Enter it only in the browser pairing page you initiated.",mrkdwn:false}:"Tenant pairing unavailable or not authorized.");
+          return;
+        }
         if (/^search(?:\s|$)/i.test(text)) {
           const result=await slackProjectSearch(this,{userId:command.user_id,channelId:command.channel_id,query:text.slice(6).trim()});
           await say(slackSearchResponse(result));
@@ -283,6 +292,7 @@ export class SlackAIAgent {
     registerDashboardAssets(this.app);
     const sessionStore=this.dashboardSessionStore??createDashboardSessionStore(this.pool);
     const auth=(allowViewer=false)=>sessionDashboardAuth(sessionStore,process.env,{allowViewer});
+    registerTenantPairingRoutes(this.app,this.tenantPairingController,auth());
     const passkeysAvailable=registerDashboardPasskeyRoutes(this.app,this,auth(),express.json({limit:"32kb",strict:true}));
     registerDashboardSessionRoutes(this.app,sessionStore,express.urlencoded({extended:false,limit:"6kb",parameterLimit:2}),process.env,{passkeysAvailable});
     registerOperationsActions(this.app,this,auth(),sessionMutationOrigin());
@@ -413,6 +423,9 @@ export class SlackAIAgent {
           .catch(()=>logger.warn('Tenant reader startup probe: failed'));
       }
 
+      if(this.tenantPairingRuntime&&!this.tenantPairingProbePromise){
+        this.tenantPairingProbePromise=this.tenantPairingRuntime.probe().then(()=>logger.info('Tenant pairing startup probe: passed')).catch(()=>logger.warn('Tenant pairing startup probe: failed'));
+      }
       // Legacy member digests and outreach follow-ups are not scheduled,
       // regardless of previously configured environment flags.
       this.cronTasks = [];
@@ -455,6 +468,7 @@ export class SlackAIAgent {
       finally{clearTimeout(timer);}
       if(this.server)await new Promise((resolve,reject)=>{const kill=setTimeout(()=>this.server.closeAllConnections?.(),3000);this.server.close(err=>{clearTimeout(kill);err?reject(err):resolve()});});
       if(this.tenantRuntime)await this.tenantRuntime.close();
+      if(this.tenantPairingRuntime)await this.tenantPairingRuntime.close();
       await closeDatabase();
     })();
     return this.stopPromise;
