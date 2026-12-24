@@ -23,13 +23,22 @@ function keys(team,user){return Object.freeze({workspaceId:id('workspace',team),
 // Call only inside a trusted Bolt Socket Mode listener, not for arbitrary HTTP
 // request objects. auth.test and channel metadata must come from the existing
 // configured bot client. The checks bind the SDK actor to that installation.
+// Fixed diagnostic categories are intended for owner-controlled server logs,
+// never the command response. No provider fields or identity values are returned.
+function commandIdentityFailure(command,context,auth,channel,env){
+ if(!exactTeam(auth))return 'bot_auth_invalid';
+ if(!teamId(command?.team_id)||!userId(command?.user_id)||command.command!=='/analyze')return 'command_invalid';
+ if(command.team_id!==auth.team_id||context?.teamId!==auth.team_id)return 'team_context_mismatch';
+ if(context.userId!==command.user_id)return 'actor_context_mismatch';
+ if(context.botId!==auth.bot_id||context.botUserId!==auth.user_id)return 'bot_context_mismatch';
+ if(context.isEnterpriseInstall!==false||!noEnterprise(context.enterpriseId)||!noEnterprise(command.enterprise_id)||
+   command.is_enterprise_install===true||command.is_enterprise_install==='true')return 'enterprise_context_denied';
+ if(!isOperator(command.user_id,command.channel_id,env))return 'operator_denied';
+ if(!isVerifiedPrivateChannel(channel,command.channel_id))return 'channel_metadata_denied';
+ return null;
+}
 export function verifiedSlackCommandIdentity(command,context,auth,channel,env=process.env){
- if(!exactTeam(auth)||!teamId(command?.team_id)||!userId(command?.user_id)||command.command!=='/analyze'||
-   command.team_id!==auth.team_id||context?.teamId!==auth.team_id||context.userId!==command.user_id||
-   context.botId!==auth.bot_id||context.botUserId!==auth.user_id||context.isEnterpriseInstall!==false||
-   !noEnterprise(context.enterpriseId)||!noEnterprise(command.enterprise_id)||
-   command.is_enterprise_install===true||command.is_enterprise_install==='true'||
-   !isOperator(command.user_id,command.channel_id,env)||!isVerifiedPrivateChannel(channel,command.channel_id))return null;
+ if(commandIdentityFailure(command,context,auth,channel,env))return null;
  return keys(auth.team_id,command.user_id);
 }
 
@@ -84,17 +93,40 @@ export function createOptionalTenantRuntime(env=process.env){
 }
 
 // This read-only command cannot provision, execute workflows or expose IDs.
-export async function tenantAccessStatus(agent,{command,context},env=process.env){
- if(!agent?.tenantRuntime||!agent.ready||agent.stopping||agent.privateChannelVerified!==true||!isOperator(command?.user_id,command?.channel_id,env))return {status:'unavailable'};
+export async function tenantAccessStatus(agent,{command,context},env=process.env,onDiagnostic){
+ // Never emit a diagnostic for a non-operator; the public result stays generic.
+ if(!isOperator(command?.user_id,command?.channel_id,env))return {status:'unavailable'};
+ const report=(status,code,role)=>{
+  try{if(typeof onDiagnostic==='function')onDiagnostic(code);}catch{/* diagnostic must not affect access */}
+  return role?{status,role}:{status};
+ };
+ if(!agent?.tenantRuntime)return report('unavailable','runtime_unconfigured');
+ if(!agent.ready||agent.stopping)return report('unavailable','agent_not_ready');
+ if(agent.privateChannelVerified!==true)return report('unavailable','boot_channel_unverified');
  if(agent.tenantAccessInFlight||Date.now()-(agent.tenantAccessLastAt??0)<30000)return {status:'cooldown'};
  agent.tenantAccessInFlight=true;agent.tenantAccessLastAt=Date.now();
+ let stage='provider';
  try{
   const [auth,channel]=await Promise.all([agent.webClient.auth.test(),agent.webClient.conversations.info({channel:command.channel_id})]);
-  const identity=verifiedSlackCommandIdentity(command,context,auth,channel,env);
-  if(!identity||agent.stopping||!agent.ready)return {status:'denied'};
+  const failure=commandIdentityFailure(command,context,auth,channel,env);
+  if(failure)return report('denied',failure);
+  if(agent.stopping||!agent.ready)return report('denied','agent_not_ready');
+  const identity=keys(auth.team_id,command.user_id);
+  stage='reader';
   const result=await agent.tenantRuntime.store.resolve(identity.principalId,identity.workspaceId,'workspace.read');
-  if(agent.stopping||!agent.ready)return {status:'unavailable'};
-  return result.allowed===true&&['owner','admin','operator','viewer'].includes(result.role)?{status:'authorized',role:result.role}:{status:'denied'};
- }catch{return {status:'unavailable'};}
- finally{agent.tenantAccessInFlight=false;}
+  if(agent.stopping||!agent.ready)return report('unavailable','agent_not_ready');
+  return result.allowed===true&&['owner','admin','operator','viewer'].includes(result.role)
+   ?report('authorized','authorized',result.role):report('denied','membership_denied');
+ }catch(error){
+  if(stage==='provider')return report('unavailable','provider_unavailable');
+  // Map only exact internal error messages or a fixed allowlist of SQL/network
+  // codes. Never log arbitrary messages, provider bodies, credentials or IDs.
+  if(error?.message==='Tenant runtime privilege check failed')return report('unavailable','reader_privilege_rejected');
+  if(['28P01','28000'].includes(error?.code))return report('unavailable','reader_auth_failed');
+  if(error?.code==='42501')return report('unavailable','reader_permission_failed');
+  if(error?.code==='3D000')return report('unavailable','reader_database_missing');
+  if(['ECONNREFUSED','ECONNRESET','ENOTFOUND','EAI_AGAIN','ETIMEDOUT','ENETUNREACH','EHOSTUNREACH','08001','08006'].includes(error?.code)||
+     /timeout|timed out/i.test(typeof error?.message==='string'?error.message:''))return report('unavailable','reader_network_timeout');
+  return report('unavailable','reader_unavailable');
+ }finally{agent.tenantAccessInFlight=false;}
 }

@@ -1,0 +1,3 @@
+# Owner-controlled tenant runtime diagnostics
+
+The startup log reports only whether tenant access is disabled, configured or has invalid configuration. A permitted operator's explicit access check records one fixed diagnostic category (runtime readiness, Slack identity/channel verification, reader authentication/connectivity/privilege, membership, or authorization). The command response stays generic except for the allowed role. No raw provider errors, connection strings, credentials, workspace/member IDs or private messages are logged. An unauthorized operator produces no diagnostic. Inspect the fixed category in private Render logs; do not relax the authorization predicates or repeatedly retry a failed check.
