@@ -393,6 +393,91 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
    await p.query('DROP ROLE IF EXISTS '+role).catch(()=>{});
   }
  }
+ // Provider binding metadata and signed release evidence; no tokens or
+ // actual provider interactions. The repository IDs match existing fixtures.
+ {
+  const {createTenantProviderStore,verifiedSlackBindingProof,verifiedGithubBindingProof,assertTenantProviderRuntime}=await import('../src/services/tenant-provider-evidence.js');
+  const {verifiedSlackCommandIdentity}=await import('../src/services/slack-tenant-identity.js');
+  const {RELEASE_REPOSITORY}=await import('../src/services/github-release-events.js');
+  const {randomBytes,createHmac}=await import('node:crypto');const {default:pg}=await import('pg');
+  const fixture=(team,actor)=>{
+   const env={SLACK_PRIVATE_CHANNEL_ID:'CPROVIDERFIXTURE',SLACK_OPERATOR_IDS:actor,SLACK_APP_ID:'APROVIDERFIXTURE'};
+   const command={command:'/analyze',team_id:team,user_id:actor,channel_id:env.SLACK_PRIVATE_CHANNEL_ID,api_app_id:env.SLACK_APP_ID};
+   const context={teamId:team,userId:actor,botId:'BPROVIDERFIXTURE',botUserId:'UPROVIDERBOT',isEnterpriseInstall:false};
+   const auth={ok:true,team_id:team,user_id:context.botUserId,bot_id:context.botId};
+   const channel={ok:true,channel:{id:command.channel_id,is_private:true,is_member:true,is_ext_shared:false,is_shared:false,is_org_shared:false,is_im:false,is_mpim:false,is_archived:false}};
+   return {command,context,auth,channel,env};
+  };
+  const a=fixture('TPROVIDERFIXTUREA','UOWNERFIXTURE'),b=fixture('TPROVIDERFIXTUREB','UOWNERFIXTURE'),admin=fixture('TPROVIDERFIXTUREA','UADMINFIXTURE'),viewer=fixture('TPROVIDERFIXTUREA','UVIEWERFIXTURE');
+  const identity=f=>verifiedSlackCommandIdentity(f.command,f.context,f.auth,f.channel,f.env);
+  const slack=f=>verifiedSlackBindingProof(f.command,f.context,f.auth,f.channel,f.env);
+  const x=identity(a),y=identity(b),adm=identity(admin),view=identity(viewer),bind=randomUUID(),slackId=randomUUID();
+  const secret=randomBytes(32).toString('base64url');
+  const iso=n=>new Date(n).toISOString().slice(0,19)+'Z',repo={id:1286910164,full_name:RELEASE_REPOSITORY,private:false};
+  const payload=()=>({action:'completed',repository:repo,workflow:{id:464368925,path:'.github/workflows/ci.yml'},workflow_run:{id:90201,workflow_id:464368925,name:'Engineering verification',head_branch:'main',event:'push',status:'completed',repository:repo,head_repository:repo,run_attempt:1,head_sha:'b'.repeat(40),conclusion:'success',created_at:iso(Date.now()-6000),updated_at:iso(Date.now()-1000)}});
+  const proof=(f,body=payload(),delivery=randomUUID())=>{const raw=Buffer.from(JSON.stringify(body));const sig='sha256='+createHmac('sha256',secret).update(raw).digest('hex');return verifiedGithubBindingProof(identity(f),raw,secret,sig,'workflow_run',delivery);};
+  const role='tenant_provider_lab_'+randomUUID().replaceAll('-','');
+  const local=new URL(raw);local.username=role;local.password=randomBytes(32).toString('hex');
+  const ordinary=new pg.Pool({connectionString:local.toString(),ssl:false,max:2});
+  try{
+   await p.query('CREATE ROLE '+role+' LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD '+ "'"+local.password+"'");
+   await p.query('GRANT USAGE ON SCHEMA agent_tenant TO '+role);
+   await p.query('GRANT SELECT ON agent_tenant.workspaces,agent_tenant.memberships TO '+role);
+   await p.query('GRANT SELECT,INSERT ON agent_tenant.provider_bindings,agent_tenant.provider_binding_revocations,agent_tenant.provider_release_evidence TO '+role);
+   await p.query("INSERT INTO agent_tenant.workspaces(id,state) VALUES($1,'active'),($2,'active')",[x.workspaceId,y.workspaceId]);
+   await p.query("INSERT INTO agent_tenant.memberships(workspace_id,principal_id,role,state) VALUES($1,$3,'owner','active'),($2,$4,'owner','active'),($1,$5,'admin','active'),($1,$6,'viewer','active')",[x.workspaceId,y.workspaceId,x.principalId,y.principalId,adm.principalId,view.principalId]);
+   const store=createTenantProviderStore(ordinary);
+   await assert.rejects(createTenantProviderStore(p).list(x),/privilege check failed/);
+   const mismatch={...a,command:{...a.command,api_app_id:'AOTHERFIXTURE'}};
+   assert.equal(slack(mismatch),null);
+   const s=slack(a);assert.ok(s);
+   assert.deepEqual(await store.stage({...s},slackId),{status:'denied'});
+   assert.deepEqual(await store.stage(slack(admin),slackId),{status:'denied'});
+   assert.deepEqual(await store.stage(s,slackId),{status:'quarantined'});
+   assert.deepEqual(await store.stage(s,randomUUID()),{status:'denied'});
+   assert.deepEqual(await store.stage(slack(b),slackId),{status:'quarantined'});
+   assert.deepEqual(await store.list(view),{status:'denied'});
+   const staged=await Promise.all(Array.from({length:6},()=>store.stage(proof(a),bind)));
+   assert.equal(staged.filter(r=>r.status==='quarantined').length,1);
+   assert.equal(staged.filter(r=>r.status==='conflict').length,5);
+   assert.deepEqual(await store.stage(proof(b),bind),{status:'conflict'});
+   assert.deepEqual(await store.recordGithub(proof(b),bind),{status:'conflict'});
+   const results=await Promise.all(Array.from({length:6},()=>store.recordGithub(proof(a),bind)));
+   assert.equal(results.filter(r=>r.status==='stored').length,1);
+   assert.equal(results.filter(r=>r.status==='duplicate').length,5);
+   const changed=payload();changed.workflow_run.conclusion='failure';
+   assert.deepEqual(await store.recordGithub(proof(a,changed),bind),{status:'conflict'});
+   const listed=await store.list(adm),other=await store.list(y);
+   assert.equal(listed.bindings.length,2);assert.equal(listed.evidence.length,1);assert.equal(listed.bindings.every(r=>r.state==='quarantined'),true);
+   assert.equal(other.bindings.length,1);assert.equal(other.evidence.length,0);
+   assert.deepEqual(await store.revoke(adm,bind),{status:'denied'});
+   assert.deepEqual(await store.revoke(y,bind),{status:'conflict'});
+   assert.deepEqual(await store.revoke(x,bind),{status:'revoked'});
+   assert.deepEqual(await store.recordGithub(proof(a),bind),{status:'conflict'});
+   assert.deepEqual(await store.stage(proof(b),randomUUID()),{status:'conflict'});
+   assert.equal((await store.list(x)).bindings.find(r=>r.binding_id===bind).state,'revoked');
+   assert.equal((await ordinary.query('SELECT count(*)::int AS n FROM agent_tenant.provider_bindings')).rows[0].n,0);
+   const c=await ordinary.connect();
+   try{
+    await c.query('BEGIN');
+    await c.query("SELECT set_config('slack_agent.tenant_workspace',$1,true),set_config('slack_agent.tenant_principal',$2,true)",[x.workspaceId,x.principalId]);
+    assert.equal((await c.query('SELECT * FROM agent_tenant.provider_bindings WHERE workspace_id=$1',[y.workspaceId])).rowCount,0);
+    await assert.rejects(c.query("INSERT INTO agent_tenant.provider_binding_revocations(workspace_id,binding_id,revoked_by) VALUES($1,$2,$3)",[y.workspaceId,slackId,y.principalId]),e=>e.code==='42501');
+   }finally{await c.query('ROLLBACK').catch(()=>{});c.release();}
+   await p.query('GRANT SELECT ON agent_tenant.browser_sessions TO '+role);
+   await assert.rejects(store.list(x),/privilege check failed/);
+   await p.query('REVOKE SELECT ON agent_tenant.browser_sessions FROM '+role);
+   await p.query("UPDATE agent_tenant.memberships SET state='revoked' WHERE workspace_id=$1 AND principal_id=$2",[x.workspaceId,x.principalId]);
+   assert.deepEqual(await store.stage(slack(a),randomUUID()),{status:'denied'});
+   await p.query("UPDATE agent_tenant.workspaces SET state='suspended' WHERE id=$1",[y.workspaceId]);
+   assert.deepEqual(await store.list(y),{status:'denied'});
+   const check=await ordinary.connect();try{await assertTenantProviderRuntime(check);}finally{check.release();}
+  }finally{
+   await ordinary.end();await p.query('REVOKE ALL ON agent_tenant.workspaces,agent_tenant.memberships,agent_tenant.provider_bindings,agent_tenant.provider_binding_revocations,agent_tenant.provider_release_evidence,agent_tenant.browser_sessions FROM '+role).catch(()=>{});
+   await p.query('REVOKE USAGE ON SCHEMA agent_tenant FROM '+role).catch(()=>{});
+   await p.query('DROP ROLE IF EXISTS '+role).catch(()=>{});
+  }
+ }
  // Signed GitHub evidence store: all fixtures are fictional and local.
  {
   const {createGithubReleaseStore,readGithubReleaseEvidence}=await import('../src/services/github-release-events.js');
