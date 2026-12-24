@@ -74,3 +74,56 @@ No work is executed and no production data is imported.
 
 This is an additive dark schema: no new production role, credential, route,
 worker, execution, external call or job is activated.
+
+## Step 3B — durable dispatch and workspace attempt budget
+
+The next dark foundation adds `workflow_dispatch_state` and
+`workflow_dispatch_budget`, independent of legacy jobs. Only a verified
+internal participant adapter can enqueue the exact confirmed intent. A separate
+ordinary worker-state role reads only workspace/membership, intent and immutable
+revision relations and has SELECT/INSERT/UPDATE on the two dispatch relations.
+There are no existing-runtime grants or production role/worker/route
+activation. No cross-tenant scanner accepts a caller-supplied workspace.
+
+- One row per workspace/run references the exact confirmed intent. The original
+  proposal registry bounds lifetime state to 50 per workspace; the row's step
+  count and attempt limit are immutable. RLS restricts state to active
+  intent participants. Database triggers enforce monotonically increasing
+  versions, immutable identity, legal transitions and no terminal resurrection.
+- Claim uses a workspace transaction lock, checks due time and expiry and
+  re-resolves the original requester and distinct approver's current active role
+  and stored authorization generations. A private 256-bit lease is issued for
+  at most 30 seconds and stored only as a domain-separated SHA-256 digest.
+  Settlement requires the exact run, version and matching unexpired lease;
+  validity is rechecked. One attempt is debited before releasing a claim.
+- A known retryable read-only outcome may retry after five seconds, at most
+  two attempts per step and within the original intent budget. An abandoned
+  lease or uncertain result ends the run as uncertain; it is never silently
+  reclaimed. A successful step advances exactly one immutable step, with its
+  attempt count reset. Failed/cancelled/expired/revoked/uncertain/succeeded are
+  terminal. Active participants may safely cancel; no previous claim can
+  settle after cancellation. A revoked actor is not granted a read or an
+  update; a still-active participant may inspect or cancel the existing state.
+- A dedicated workspace budget row is visible to active authorized participants
+  in that workspace, independent of the requester-filtered intent rows. It
+  counts at most 30 actual claimed attempts per UTC calendar day, resets only
+  on a later UTC day, and keeps one row per workspace. Trigger checks prevent
+  decreasing the counter or changing the day backwards. The claim transition trigger charges the budget atomically, including direct
+  ordinary-role SQL transitions; the debit and claim commit or roll back together; failures and cancellation never refund
+  consumed attempts. This is an attempt count, not monetary cost or external
+  provider quota. There is no global queue scan.
+- The store records state transitions only. It does not evaluate or execute a
+  step, transmit any external request, schedule a process, use provider tokens,
+  or grant execution authority. A future adapter must recheck the scope,
+  current generations and current lease immediately before evaluation as well
+  as settlement, and use exclusively the verified allowlist. Even after
+  confirmation or claim, concurrent revocations fail closed at the next
+  authorization boundary. No real provider writes are permissible.
+
+The real disposable PostgreSQL integration suite verifies two workspaces with
+the same run IDs, concurrent claims, hashed leases, stale version/token denial,
+retry interval and exhaustion, exact step advancement, cancellation,
+revocation between claim and settlement, actual expired lease becoming
+uncertain, actor-independent workspace budget exhaustion and independent quota
+in another workspace, direct scope/privilege restrictions and immutable
+terminal state. It uses no external evaluator or real credentials.
