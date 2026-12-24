@@ -71,7 +71,10 @@ export function createTenantMigrationStore(pool){
   const {workspaceId:w,principalId:p,template:t,digest,targetIds}=reviewed;
   const c=await pool.connect();let committed=false;
   try{
-   await q(c,'BEGIN ISOLATION LEVEL SERIALIZABLE');
+   // READ COMMITTED matches the existing workflow writer. Each SELECT after
+   // the shared lock sees commits made by the preceding lock holder; a
+   // transaction-wide snapshot taken before waiting would miss them.
+   await q(c,'BEGIN ISOLATION LEVEL READ COMMITTED');
    await q(c,"SET LOCAL statement_timeout='3s'");await q(c,"SET LOCAL lock_timeout='2s'");
    await assertTenantMigrationRuntime(c);
    await q(c,"SELECT set_config('slack_agent.tenant_workspace',$1,true),set_config('slack_agent.tenant_principal',$2,true)",[w,p]);
@@ -94,7 +97,7 @@ export function createTenantMigrationStore(pool){
    await q(c,`INSERT INTO ${table}(workspace_id,template_id,reviewed_by,legacy_version,plan_digest) VALUES($1,$2,$3,$4,$5)`,[w,t.id,p,t.legacyVersion,digest]);
    await q(c,'COMMIT');committed=true;return {status:'created',revision:1};
   }catch(e){
-   // A serializable conflict means the reviewer must create a fresh plan.
+   // Conflicting writes mean the reviewer must create a fresh plan.
    if(e?.code==='40001'||e?.code==='23505')return {status:'conflict'};
    throw e;
   }finally{if(!committed)try{await q(c,'ROLLBACK');}catch{}c.release(committed?undefined:true);}

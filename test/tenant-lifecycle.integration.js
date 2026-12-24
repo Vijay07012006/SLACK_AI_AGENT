@@ -161,8 +161,31 @@ test('synthetic legacy review, isolated logical backup/restore, scope isolation 
    await assert.rejects(mc.query('DELETE FROM agent_tenant.migration_receipts'),e=>e.code==='42501');
    await assert.rejects(mc.query('UPDATE agent_tenant.migration_receipts SET legacy_version=0'),e=>e.code==='42501');
   }finally{mc.release();}
+  // Concurrent append: a prior lock holder changes a definition without
+  // changing template IDs. Apply must see that commit after acquiring the
+  // shared lock, and reject the now-duplicate reviewed candidate.
+  const concurrent=await issue(rollbackId);assert.ok(concurrent);
+  const appender=await pools[3].connect();let pending;
+  try{
+   await appender.query('BEGIN');
+   await appender.query("SELECT set_config('slack_agent.tenant_workspace',$1,true),set_config('slack_agent.tenant_principal',$2,true)",[identity.workspaceId,identity.principalId]);
+   await appender.query("SELECT pg_advisory_xact_lock(hashtext('slack-agent-tenant-workflow-v1:' || $1))",[identity.workspaceId]);
+   await appender.query("INSERT INTO agent_tenant.workflow_revisions(workspace_id,template_id,revision,definition_version,steps,created_by) VALUES($1,$2,2,'readiness.v1',ARRAY['database'],$3)",[identity.workspaceId,good,identity.principalId]);
+   pending=migration.apply(concurrent);
+   // Detect the actual lock wait rather than assume timing.
+   let waiting=false;
+   for(let i=0;i<50&&!waiting;i++){
+    waiting=(await restore.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock' AND wait_event='advisory') AS waiting",[migrationRole])).rows[0].waiting;
+    if(!waiting)await new Promise(r=>setTimeout(r,20));
+   }
+   assert.equal(waiting,true);
+   await appender.query('COMMIT');
+   assert.deepEqual(await pending,{status:'duplicate'});
+  }finally{await appender.query('ROLLBACK').catch(()=>{});appender.release();if(pending)await pending.catch(()=>{});}
+  assert.equal((await workflows.list(identity)).templates.some(x=>x.template_id===rollbackId),false);
+  assert.equal((await restore.query('SELECT count(*)::int AS n FROM agent_tenant.migration_receipts')).rows[0].n,1);
   assert.equal((await source.query('SELECT count(*)::int AS n FROM public.workspace_workflow_templates')).rows[0].n,6);
-  const audit={status:'synthetic_rehearsal_passed',reviewedPreferences:1,reviewedTemplates:1,retainedUnmapped:2,retainedArchived:1,sourceUnchanged:true,restored:true,scopeIsolation:true,replayDenied:true,atomicReceipt:true,staleInventoryDenied:true,duplicateDenied:true,rollbackVerified:true,revocationDenied:true,privilegeDriftDenied:true};
+  const audit={status:'synthetic_rehearsal_passed',reviewedPreferences:1,reviewedTemplates:1,retainedUnmapped:2,retainedArchived:1,sourceUnchanged:true,restored:true,scopeIsolation:true,replayDenied:true,atomicReceipt:true,staleInventoryDenied:true,duplicateDenied:true,rollbackVerified:true,revocationDenied:true,privilegeDriftDenied:true,concurrentAppendDenied:true};
   assert.equal(audit.status,'synthetic_rehearsal_passed');
   console.log(JSON.stringify(audit));
  }finally{

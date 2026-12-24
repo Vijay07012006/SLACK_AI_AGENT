@@ -96,7 +96,7 @@ separate. No historical actor attribution is fabricated.
 The writer consumes the in-memory review capability before connecting to its
 separate ordinary role. It checks exact schema/table grants, non-elevated
 session identity, forced RLS and fresh active owner state, and shares the
-per-workspace template advisory lock. In a serializable transaction it
+per-workspace template advisory lock. In a READ COMMITTED transaction under the shared lock it
 compares the complete reviewed target template-ID inventory, checks capacity,
 conflict, semantic duplicate of any current definition, and replay. It creates
 only a first revision of the reviewed allowlisted definition, then records the
@@ -122,6 +122,6 @@ ability to set transaction-local context remain trusted.
 The synthetic two-database lab now also exercises the dedicated migration
 login, actual atomic receipt creation, copied first revision, revoked actor,
 wrong scope, stale target, duplicate definition, replay, unexpected privilege
-grants and forced rollback at receipt insertion. It verifies source records
+grants, concurrent append and forced rollback at receipt insertion. It verifies source records
 remain intact. No real imports, production migration credentials, HTTP routes,
 scope expansions or provider actions are enabled by this schema release.
