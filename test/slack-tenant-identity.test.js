@@ -75,3 +75,31 @@ test('actual /analyze handler keeps access output private and rejects arguments'
   assert.doesNotMatch(JSON.stringify(messages),/FICTION|token|principalId|workspaceId/);
  }finally{for(const [key,value] of Object.entries(prior))if(value===undefined)delete process.env[key];else process.env[key]=value;}
 });
+
+test('owner-controlled tenant diagnostics are fixed categories without changing private results',async()=>{
+ const f=fixture(),diagnostics=[];
+ const report=code=>diagnostics.push(code);
+ const agent={ready:true,privateChannelVerified:true,webClient:{auth:{test:async()=>f.auth},conversations:{info:async()=>f.channel}}};
+ assert.deepEqual(await tenantAccessStatus(agent,f,f.env,report),{status:'unavailable'});
+ assert.deepEqual(diagnostics,['runtime_unconfigured']);
+ const unauthorized={...f,command:{...f.command,user_id:'UOTHER'}};
+ assert.deepEqual(await tenantAccessStatus(agent,unauthorized,f.env,report),{status:'unavailable'});
+ assert.equal(diagnostics.length,1);
+ agent.tenantRuntime={store:{resolve:async()=>({allowed:true,role:'owner'})}};
+ agent.tenantAccessLastAt=0;f.context.userId='UOTHER';
+ assert.deepEqual(await tenantAccessStatus(agent,f,f.env,report),{status:'denied'});
+ assert.equal(diagnostics.at(-1),'actor_context_mismatch');
+ f.context.userId=f.command.user_id;agent.tenantAccessLastAt=0;
+ agent.tenantRuntime.store.resolve=async()=>{throw Object.assign(Error('private URI or token'),{code:'28P01'})};
+ assert.deepEqual(await tenantAccessStatus(agent,f,f.env,report),{status:'unavailable'});
+ assert.equal(diagnostics.at(-1),'reader_auth_failed');
+ agent.tenantAccessLastAt=0;agent.tenantRuntime.store.resolve=async()=>{throw Error('Tenant runtime privilege check failed')};
+ assert.deepEqual(await tenantAccessStatus(agent,f,f.env,report),{status:'unavailable'});
+ assert.equal(diagnostics.at(-1),'reader_privilege_rejected');
+ agent.tenantAccessLastAt=0;agent.tenantRuntime.store.resolve=async()=>({allowed:false});
+ assert.deepEqual(await tenantAccessStatus(agent,f,f.env,report),{status:'denied'});
+ assert.equal(diagnostics.at(-1),'membership_denied');
+ agent.tenantAccessLastAt=0;agent.tenantRuntime.store.resolve=async()=>({allowed:true,role:'owner'});
+ assert.deepEqual(await tenantAccessStatus(agent,f,f.env,()=>{throw Error('log failure')}),{status:'authorized',role:'owner'});
+ assert.doesNotMatch(JSON.stringify(diagnostics),/FICTION|private URI|token|UOTHER/);
+});

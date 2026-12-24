@@ -120,6 +120,7 @@ export class SlackAIAgent {
     this.autonomousEnabled = false;
     this.pool = pool;
     this.tenantRuntime = createOptionalTenantRuntime();
+    logger.info("Tenant access startup: "+(process.env.TENANT_ACCESS_ENABLED!=='true'?'disabled':this.tenantRuntime?'configured':'invalid_configuration'));
     this.dependencies = {analyzeWithAI};
     logger.info(`Autonomous Decision Engine enabled: ${this.autonomousEnabled}`);
 
@@ -187,7 +188,7 @@ export class SlackAIAgent {
         }
         if (/^access(?:\s|$)/i.test(text)) {
           if (text.toLowerCase()!=='access') { await say('Usage: /analyze access'); return; }
-          const result=await tenantAccessStatus(this,{command,context});
+          const result=await tenantAccessStatus(this,{command,context},process.env,code=>logger.info('Tenant access check: '+code));
           await say(result.status==='authorized'?'Workspace access verified: '+result.role+'. Read-only identity check; no action executed.':result.status==='cooldown'?'Workspace access check cooling down. Try again shortly.':'Workspace access unavailable or not authorized.');
           return;
         }
