@@ -101,7 +101,56 @@ try{
  assert.equal(await page.getByText('Preferences',{exact:true}).isVisible(),true);
  assert.equal(await page.getByText('Workflow registry',{exact:true}).isVisible(),true);
  assert.equal(await page.getByText('Provider quarantine',{exact:true}).isVisible(),true);
- await page.screenshot({path:join(screenshots,'tenant-console.png')});
+ await page.getByText('Workflow registry ready.',{exact:true}).waitFor();
+ await page.getByText('Read-only evidence ready.',{exact:true}).waitFor();
+ await page.getByText('Preferences ready.',{exact:true}).waitFor();
+ await page.screenshot({path:join(screenshots,'tenant-console-empty.png')});
+ const expectStatus=async(id,expected)=>{await page.locator('#'+id).getByText(expected,{exact:true}).waitFor();};
+ await page.locator('#tenant-window').selectOption('15');await page.locator('#tenant-density').selectOption('compact');
+ await page.getByRole('button',{name:'Save preferences',exact:true}).click();
+ await expectStatus('tenant-pref-status','Preferences saved.');
+ const identity=cfg.expected;
+ assert.deepEqual((await agent.tenantDataRuntimes.preferences.store.read(identity)).preferences,{observationMinutes:15,density:'compact',version:0});
+ assert.equal(await page.locator('body').getAttribute('data-density'),'compact');
+ assert.equal(await page.getByRole('button',{name:'Save preferences',exact:true}).isDisabled(),true);
+ // Real competing preference write forces the browser's optimistic version
+ // conflict; the UI reloads the new value and does not retry the old mutation.
+ assert.equal((await agent.tenantDataRuntimes.preferences.store.save(identity,{observationMinutes:60,density:'comfortable'},0)).status,'saved');
+ await page.locator('#tenant-window').selectOption('60');
+ await page.getByRole('button',{name:'Save preferences',exact:true}).click();
+ await expectStatus('tenant-pref-status','The record changed. Refresh and review before retrying.');
+ assert.equal(await page.locator('#tenant-window').inputValue(),'60');
+ assert.equal(await page.locator('#tenant-density').inputValue(),'comfortable');
+ await page.getByRole('button',{name:'+ Release evidence',exact:true}).click();
+ await page.getByRole('button',{name:'+ Recorded diagnostics',exact:true}).click();
+ await page.getByRole('button',{name:'Move Recorded diagnostics up',exact:true}).click();
+ await page.getByRole('button',{name:'Create template',exact:true}).click();
+ await expectStatus('tenant-work-status','Template created.');
+ const initial=(await agent.tenantDataRuntimes.workflows.store.list(identity)).templates;
+ assert.equal(initial.length,1);assert.deepEqual(initial[0].steps,['database','recorded_diagnostics','release_evidence']);
+ await page.getByRole('button',{name:'Propose revision',exact:true}).click();
+ await expectStatus('tenant-work-status','Proposal recorded. Execution remains disabled.');
+ await page.getByRole('button',{name:'Remove Release evidence',exact:true}).click();
+ assert.equal(await page.getByRole('button',{name:'Propose revision',exact:true}).isDisabled(),true);
+ await page.getByRole('button',{name:'Save new revision',exact:true}).click();
+ await expectStatus('tenant-work-status','New revision saved.');
+ await page.getByRole('button',{name:'Propose revision',exact:true}).click();
+ await expectStatus('tenant-work-status','Proposal recorded. Execution remains disabled.');
+ const ledger=await agent.tenantDataRuntimes.workflows.store.list(identity);
+ assert.equal(ledger.templates[0].revision,2);assert.deepEqual(ledger.templates[0].steps,['database','recorded_diagnostics']);
+ assert.equal(ledger.proposals.length,2);
+ assert.deepEqual(ledger.proposals.find(r=>r.revision===1).steps,['database','recorded_diagnostics','release_evidence']);
+ assert.deepEqual(ledger.proposals.find(r=>r.revision===2).steps,['database','recorded_diagnostics']);
+ assert.equal(ledger.proposals.every(r=>r.state==='proposed'),true);
+ await page.evaluate(()=>window.scrollTo(0,0));
+ await page.screenshot({path:join(screenshots,'tenant-console.png'),fullPage:true});
+ for(const width of [390,768,1440]){
+  await page.setViewportSize({width,height:900});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'No horizontal scrolling at '+width);
+  assert.equal(await page.getByRole('heading',{name:'Workspace operations'}).isVisible(),true);
+  assert.equal(await page.getByRole('button',{name:'Propose revision',exact:true}).isEnabled(),true);
+  if(width===390){await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:join(screenshots,'tenant-console-mobile.png'),fullPage:true});}
+ }
  for(const path of ['/tenant/data/preferences','/tenant/data/workflows','/tenant/data/providers']){
   const response=page.waitForResponse(r=>r.url()===origin+path);await page.locator('a[href="'+path+'"]').click();assert.equal((await response).status(),200);await page.goto(origin+'/tenant/data');
  }
@@ -109,6 +158,6 @@ try{
  await page.goto(origin+'/tenant/data');await page.getByRole('link',{name:'Session',exact:true}).click();
  await page.getByRole('button',{name:'Sign out',exact:true}).click();await page.waitForURL(origin+'/tenant/pair');
  assert.equal((await page.goto(origin+'/tenant/data/preferences')).status(),401);
- console.log('PASS actual Chromium cross-site link, owner login, dashboard link, start pairing, private SDK challenge, confirmation, real PG session, tenant console and all data endpoints, logout; secret-free screenshots: '+screenshots);
+ console.log('PASS actual Chromium cross-site link, owner login, dashboard link, start pairing, private SDK challenge, confirmation, real PG session, tenant console, actual preference save/conflict, template/reorder/revision/proposal, responsive widths, all data endpoints, logout; secret-free screenshots: '+screenshots);
 }catch(e){console.error('Browser rehearsal failed:',e?.name??'Error',String(e?.message??'').replace(/[A-Za-z0-9_-]{43,}/g,'[redacted]').slice(0,300));process.exitCode=1;}
 finally{if(browser)await browser.close();if(server)await new Promise(r=>server.close(r));if(external)await new Promise(r=>external.close(r));for(const p of pools)await p.end();await closeDatabase();}
