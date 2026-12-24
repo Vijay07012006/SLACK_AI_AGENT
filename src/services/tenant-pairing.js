@@ -115,7 +115,7 @@ export function createTenantPairingController(agent,env=process.env,{clock=now}=
   }
  };
 }
-function cookie(req,name){
+export function tenantCookie(req,name){
  const raw=req.get('cookie');
  if(typeof raw!=='string'||raw.length>8192||hasDuplicateHeader(req,'cookie'))return null;
  let value=null;
@@ -132,7 +132,7 @@ function headers(res){return privateHeaders(res).set('Content-Security-Policy',"
 const page=(title,content)=>'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><link rel="stylesheet" href="/dashboard-assets/dashboard.css"></head><body><main id="main"><section class="panel"><h1>'+title+'</h1>'+content+'</section></main></body></html>';
 const fail=(res,status)=>headers(res).status(status).send(page('Tenant pairing unavailable','<p>Unable to complete the request. Restart pairing if necessary.</p>'));
 const fields=(body,keys)=>body&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).length===keys.length&&keys.every(k=>Object.hasOwn(body,k));
-export function registerTenantPairingRoutes(app,controller,legacyAuth,env=process.env){
+export function registerTenantPairingRoutes(app,controller,legacyAuth,env=process.env,{dataAvailable=()=>false}={}){
  if(!controller)return;
  const gate=(req,res,next)=>{
   headers(res);
@@ -154,21 +154,21 @@ export function registerTenantPairingRoutes(app,controller,legacyAuth,env=proces
  });
  app.post('/tenant/pair/exchange',gate,post,legacyAuth,owner,async(req,res)=>{
   if(!fields(req.body,['code','confirm'])||req.body.confirm!=='yes'||!rawValid(req.body.code))return fail(res,400);
-  const binder=cookie(req,PAIR_COOKIE),token=await controller.exchange(readSessionCookie(req).value,binder,req.body.code);
+  const binder=tenantCookie(req,PAIR_COOKIE),token=await controller.exchange(readSessionCookie(req).value,binder,req.body.code);
   if(!token)return fail(res,403);
   setCookie(res,PAIR_COOKIE,'',0);setCookie(res,TENANT_COOKIE,token,43200);return res.redirect(303,'/tenant/session');
  });
  app.get('/tenant/session',gate,async(req,res)=>{
-  const resolved=await controller.resolve(cookie(req,TENANT_COOKIE));if(!resolved)return fail(res,401);
-  return res.send(page('Verified workspace session',expected()+'<p>Role: owner. This is a read-only pilot identity session; no workflow execution or provider routing is enabled.</p><form method="post" action="/tenant/session/logout"><input type="hidden" name="intent" value="logout"><button>Sign out</button></form>'));
+  const resolved=await controller.resolve(tenantCookie(req,TENANT_COOKIE));if(!resolved)return fail(res,401);
+  return res.send(page('Verified workspace session',expected()+'<p>Role: owner. No workflow execution or provider routing is enabled.</p>'+(dataAvailable()?'<p><a href="/tenant/data">Open tenant operations console</a></p>':'')+'<form method="post" action="/tenant/session/logout"><input type="hidden" name="intent" value="logout"><button>Sign out</button></form>'));
  });
  app.get('/tenant/session/status',gate,async(req,res)=>{
-  const resolved=await controller.resolve(cookie(req,TENANT_COOKIE));if(!resolved)return res.status(401).json({status:'unavailable'});
+  const resolved=await controller.resolve(tenantCookie(req,TENANT_COOKIE));if(!resolved)return res.status(401).json({status:'unavailable'});
   return res.json({status:'verified',role:'owner'});
  });
  app.post('/tenant/session/logout',gate,post,async(req,res)=>{
   if(!fields(req.body,['intent'])||req.body.intent!=='logout')return fail(res,400);
-  const token=cookie(req,TENANT_COOKIE);
+  const token=tenantCookie(req,TENANT_COOKIE);
   if(!await controller.revoke(token))return fail(res,403);
   setCookie(res,TENANT_COOKIE,'',0);return res.redirect(303,'/tenant/pair');
  });
