@@ -1,149 +1,93 @@
-# Slack AI Agent — Project report
+# Slack AI Agent · Operations Studio
+## Project report | Vijay Kumar | 24 December 2026
 
-**Operations Studio** · Prepared for Vijay Kumar · 23 December 2026
+### Executive summary
 
-## Executive summary
+Operations Studio is a security-first Slack operations copilot and authenticated dashboard. It tackles a concrete problem: repeated operational questions, fragmented diagnostic evidence, and the risk of automation acting without verified authority. Its differentiator is not unrestricted AI autonomy; it separates reviewed evidence from human authorization, actual execution and uncertain outcomes.
 
-Slack AI Agent is a single-workspace engineering prototype for controlled operational assistance. It brings together a private Slack interface, an authenticated owner dashboard, PostgreSQL-backed workflow state, constrained AI evidence ordering, explicit diagnostic checks, and security-oriented verification. Its defining principle is that a useful assistant must distinguish **evidence, human authorization and actual execution**. The public demonstration contains only fictional data and is separate from the protected service.
+The configured single-workspace application is live. A separately scoped owner pilot adds verified workspace pairing, preferences, workflow design and proposals. Foundational multi-actor execution, encrypted OAuth quarantine and revocation are implemented and tested, but deliberately disabled in production. The public demonstration is fictional and has no access to actual Slack members or private deployment data.
 
-This report describes implemented functionality, reproducible verification, practical examples, and remaining limits. It is not a production security certification, a customer adoption report, a promise of uptime, or proof of measured productivity savings.
+### Delivered capabilities
 
-## 1. Problem and purpose
-
-Teams often ask common operational questions in chat, investigate failed integrations and need a reliable record of actions. An unrestricted chatbot or automation script can surface unsupported information, accidentally repeat work, make changes without approval, or expose member data. Free hosting and external provider quotas also make continuous background activity an unsuitable default.
-
-This project demonstrates an alternative: scoped read-only workflows, source-linked knowledge, private operator access, durable evidence, clear recovery behavior, and human-controlled integration diagnostics. It is valuable as a learning project and portfolio example of backend architecture, AI boundaries, database concurrency, responsive UI, application security, and CI/CD.
-
-## 2. Product capabilities
-
-| Capability | What is delivered |
+| Area | Runtime status and value |
 | --- | --- |
-| Private Slack assistant | Exact operator and private-channel checks, bounded approved-note retrieval, reviewed public references, release/triage evidence and ephemeral responses. |
-| AI knowledge | One reviewed topic selected from 17 public topics. The configured Groq model can order the approved evidence but cannot add facts or execute tools. Malformed, unavailable or unsupported responses yield fallback or abstention. |
-| Human-approved workflows | Fixed plan, explicit approval/rejection, separate execution confirmation, durable claim, original expiry, fenced lease and bounded manual recovery. |
-| Diagnostic integrations | Separate explicitly confirmed, capped synthetic provider check. Records status-only outcomes and optional authorized test notifications; acceptance is not a receipt. |
-| Protected dashboard | Owner evidence, action center, count/status summaries, interactive history, responsive layout and bounded process-local 15/60-minute observations. Viewer is optional and aggregate-only. |
-| Owner access | Revocable opaque sessions, same-origin mutation checks, optional user-verified passkeys through WebAuthn and existing token recovery. Optional passkey is not enforced MFA. |
-| Engineering lab | Independent synthetic square-only worker for isolated PostgreSQL concurrency/failure exercises; not a deployed autonomous consumer. |
-| Workspace preferences | The authenticated owner explicitly saves a 15/60-minute default observation window and comfortable/compact layout. Preferences persist in a scoped database row; reads of defaults and temporary viewing choices do not write. |
+| Slack knowledge | Private operator/channel gate, reviewed public references, bounded retrieval, optional AI evidence ordering and explicit fallback/abstention. Reduces repeated lookup friction. |
+| Operations console | Authenticated owner status, historical evidence, bounded manual checks, optional passkeys, recovery and process-local observations. Makes uncertainty visible. |
+| Tenant identity and migration | Verified original Slack owner/private channel, deterministic workspace/principal mapping, ordinary least-privilege roles, forced RLS, reviewed import and isolated restore rehearsal. Actual legacy data migration remains off. |
+| Tenant Studio | Scoped display preferences, ordered allowlisted workflow design, append-only revisions, exact proposals and read-only provider metadata. Owner pilot is live. |
+| Controlled execution | Generation-bound, distinct human approval and exact revision intent, immutable execution records, leases, stale-fence rejection, two attempts per step and 30 claims per workspace/UTC day. Tested; tenant worker/routing disabled. |
+| Installation isolation | Fresh exact app/team/owner consent, hashed 256-bit state/binder, one-time claim, AES-256-GCM envelope with authenticated scope, separate metadata writer and verifier, local revocation. Tested; no new live OAuth exchange, key or role. |
+| Quality and observability | Versioned, repeatable offline contract cases plus scoped proposal counts. No fabricated model quality/spend, real dispatch use or provider-readiness metrics. |
+| Delivery engineering | Additive schema migration, four CI jobs, ordinary-role PostgreSQL labs, pinned redacted secret scanning and non-root network-disabled Docker smoke test. |
 
-## 3. End-to-end workflow
+### Architecture and trust boundaries
 
-```mermaid
-flowchart TB
-  S["Private Slack command"] --> G{"Operator and channel authorized?"}
-  G -->|Yes| R["Retrieve approved evidence"]
-  G -->|No| X["Deny"]
-  R --> M{"Optional AI ordering"}
-  M --> A["Validated ephemeral answer or fallback"]
-  O["Owner signs in"] --> H["Session, role and origin checks"]
-  H --> P["Propose plan"]
-  P --> Q["Approve / reject"]
-  Q -->|Approved| C["Separate execution confirmation"]
-  C --> W["Claim durable read-only job"]
-  W --> Z["Record outcome using live fence"]
-  Z --> D[("PostgreSQL status/evidence")]
-  H --> I["Separate confirmed integration check"]
-  H --> WSP["Explicit workspace preference save"]
-  WSP --> D
-  I --> D
-  D --> UI["Protected status and history"]
-  F["Fictional fixtures"] --> DEMO["Separate static demo"]
-```
+Read [the architecture diagram and API reference](portfolio-engineering.md). Node.js 24/Express hosts private Slack Bolt commands and a browser dashboard, with PostgreSQL/Neon for durable data. LangChain/Groq is restricted to ordering reviewed public evidence, not arbitrary tools or facts. WebAuthn provides an optional device-verified owner login with a recovery path. Tenant identity, ordinary database roles and transaction-scoped RLS are separated from legacy credentials. Render hosts the Node service and a separate static fictional demo; GitHub Actions provides reproducible engineering gates.
 
-There are two important distinctions. First, the Slack assistant returns evidence; it does not initiate the owner's operations. Second, confirming the narrow execution path checks database reachability and bounded existing status evidence, while a standalone integration check may contact configured providers with synthetic inputs. They use distinct authorization and intent gates.
+A request follows this pattern:
 
-A durable workflow can be queued, running, completed, failed, or effectively expired/recoverable. The record is unique per approved plan. A short lease with a new fence prevents stale workers from settling; a resume requires the exact previous attempt, the original unexpired authorization, and another human confirmation. At most two attempts. This protects the record, but it does not imply exactly-once external delivery.
+1. Authenticate the caller, establish exact workspace scope and check role.
+2. Retrieve trusted evidence or validate a bounded workflow definition.
+3. Save an immutable revision and proposal. Approval is not execution.
+4. For a future tenant execution, require an independently verified distinct approver, current generation and explicit exact intent; claim one lease, charge the durable budget and fence stale results.
+5. Record only the scoped outcome. Deny, abstain or mark uncertain rather than invent evidence or retry ambiguous delivery.
 
-## 4. Architecture and technology
+Current tenant Studio stops at design/proposal. Future steps 4–5 describe the tested dormant execution foundation; the current single-workspace console has its own narrowly confirmed operational workflow. Actual external provider routing is not an enabled tenant capability.
 
-| Layer | Technology / responsibility |
+### Use cases and business value
+
+- **Runbook assistance:** answer supported questions in a private Slack channel with a reviewed source; abstain on unsupported requests.
+- **Readiness review:** design a database-first operational workflow with release evidence and recorded diagnostics; persist exact revisions for review.
+- **Incident handoff:** consult status-only audit history, distinguish process metrics from old provider receipts, and reconcile ambiguous outcomes rather than resending.
+- **Workspace administration:** reuse stored display preferences and scoped workflow templates without exposing another tenant's data.
+- **Engineering education:** demonstrate concurrency, approval gates, encryption, recovery, CI and responsive UI using fictional fixtures.
+
+A pilot can test the hypothesis that centralizing evidence saves preparation time. For illustration only: four weekly checks, 15 minutes of manual evidence gathering versus an assumed five minutes with the assistant, would imply 40 minutes/week saved. It is **not measured ROI**. Validate with at least ten matched before/after tasks, recording total elapsed/review time, correctness, unsupported cases and duplicate actions. Include hosting cold starts and reconciliation time rather than assuming every check succeeds.
+
+### Reproducible evidence
+
+Latest independently reviewed feature baseline: [PR #57](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/57), main `370c347c7c99196f0e230baab0e3ea1067fff6e5`, [main CI](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51586282262).
+
+| Verification | Observed result |
 | --- | --- |
-| Presentation | HTML/CSS/JavaScript; authenticated owner console; self-hosted licensed Manrope font; separate static fictional demo. |
-| HTTP service | Node.js 24 and Express, closed request contracts, session/authentication, fixed operational endpoints. |
-| Chat interface | Slack Bolt in Socket Mode, exact authorized channel/operator and requester-only replies. |
-| Knowledge | LangChain/Groq with reviewed local public evidence, constrained model ordering and deterministic fallback. |
-| Database | PostgreSQL on Neon stores plans, executions, audit evidence, sessions, public WebAuthn credentials and workspace preferences; additive migrations and durable integrity rules. |
-| Diagnostics | Existing configured PostgreSQL, Groq, Slack, Sheets and optional email integration under explicit scoped checks. |
-| Delivery and QA | Render Node service, separately tested non-root Docker delivery, lockfile-based CI and checksum-pinned secret scan. |
+| Offline regression | 443/443 passing |
+| Tenant contract corpus | 60/60 across workflow definitions, authorization, intents, dispatch decisions, readiness, identity and grant validation |
+| PostgreSQL | Actual isolated, ordinary-role tests of scope, distinct approval, lease fencing, daily claim budget, consent, encryption and revocation |
+| Browser | Synthetic Studio at 390, 768 and 1440 px: no horizontal overflow; refreshed proposal counts; expired-session counts unavailable |
+| CI and review | Offline, PostgreSQL, container and secret jobs passed; independent exact-head code review reported no findings |
+| Deployment | Health/readiness 200, five tenant startup probes passed; unauthenticated tenant endpoints 401, disabled installation endpoint 404, legacy OAuth status 403 |
 
-Information boundaries are deliberate. Public demo visitors never see owner evidence; optional viewers only see aggregate retained counts; owners deliberately cannot access identity-level member fields through the dashboard. The Slack allowlist is an operator gate, not a subject's consent. No real-member profiling, CRM writes, outreach, automatic digest or follow-up flow is enabled.
+[Encrypted installation vault PR #56](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/56) shows authenticated encryption, key and metadata binding, atomic completion and local revocation in synthetic PostgreSQL. No actual OAuth exchange is part of that proof. The latest verified production aggregate counts showed one template, revision and proposal, zero tenant execution intents/dispatch/budget/new consent/vault/revocation records, unchanged legacy quarantine. These are deliberately aggregate observations, not private user data.
 
-## 5. Useful scenarios
+The separate [knowledge evaluation](agent-evaluation.md), [tenant evaluation](tenant-quality-evidence.md) and [synthetic HTTP benchmark](performance-http-baseline.md) are reproducible. The latter is a local fixture measurement, not a hosted latency or capacity guarantee. Offline contract correctness is not live model accuracy, hallucination rate, or comprehensive security assurance.
 
-**Knowledge and onboarding.** An authorized new operator asks about command behavior, queue recovery or a release check. Reviewed sources are linked so the operator can validate the answer. If a question cannot be matched or AI output fails validation, the assistant abstains or provides a clearly labeled deterministic answer instead of inventing a conclusion.
+### Security design and operations
 
-**Manual operational check.** The owner creates and approves a fixed plan, then separately confirms a read-only diagnostic. A durable record displays the outcome. An interrupted attempt can be explicitly resumed only if eligible; refresh does not repeat an executed operation.
-
-**Incident review.** The dashboard shows bounded process observations and recent stored status/history. Missing, stale or uncertain evidence remains explicit. The owner can consult provider-side history instead of assuming receipt or retrying automatically. Recorded outcomes do not assert current health.
-
-**Workspace UI personalization.** An authorized owner saves preferred display density and observation window. This helps maintain a consistent view across sessions without altering diagnostic data. It does not create a new tenant or authorize workspace installation.
-
-**Regression and recovery practice.** A developer runs fictional demos, offline tests, and an isolated PostgreSQL worker lab to show an expired lease, replay protection and stale-fence rejection without accessing the live database.
-
-**Portfolio demonstration.** A recruiter can inspect a safe fictional UI, architecture, reproducible synthetic benchmarks and CI evidence without being shown private owner records, production identities or credentials.
-
-## 6. Potential productivity benefits
-
-The project centralizes vetted operational references, safe execution status and structured evidence. Plausible benefits include less time looking up repeated runbook answers, fewer manual context switches, fewer accidental duplicate requests, and clearer investigation handoffs. These benefits have not been measured in a workplace deployment.
-
-**Illustrative scenario, not an observed saving:** assume an operator performs four routine checks per week, each normally taking 15 minutes to gather evidence manually. If a bounded assistant workflow reduces preparation to five minutes per check, the modeled saving is (15 - 5) × 4 = 40 minutes per week. Over four weeks, this is 160 minutes (2 hours 40 minutes). This assumes the queries are supported, the operator is authorized, the service is responsive, and all review/reconciliation work remains unchanged. It excludes cold starts, failed integrations, onboarding and maintenance. Measure a real matched baseline before making any savings claim.
-
-## 7. Security, reliability and privacy
-
-| Risk | Implemented control | Limit / action |
+| Risk | Control | Remaining limit |
 | --- | --- | --- |
-| Unauthorized browser mutations | Owner-only session role, exact HTTPS Origin, explicit purpose-specific header, bounded route input | Do not weaken TLS/origin; viewer is aggregates only. |
-| Credential compromise | Opaque server-backed sessions, version binding, expiry, revocation, optional passkeys | Recovery token remains sensitive; fresh rotation after compromise invalidates prior versions. |
-| Passkey forgery/replay | Maintained WebAuthn verification, bound one-time challenge, RP/origin and user verification checks | Device trust and synchronized counter semantics have limits; recovery stays available. |
-| AI fabrication/private leakage | Closed topic labels, reviewed evidence only, validated output permutation, no arbitrary tool output | Not broad RAG or a comprehensive PII detector; no sensitive questions. |
-| Duplicate execution | Durable uniqueness, lease, fence, original deadline and explicit expected attempt | Exactly-once external effects are not promised; never blindly retry delivery. |
-| Workspace preference isolation | Verified configured namespace, explicit parameterized scoped SQL, transaction-local database row-level policy | Disposable test demonstrates cross-namespace denial under ordinary non-BYPASSRLS role; the inspected administrative connection had BYPASSRLS and the actual application role was not established. This is not end-to-end tenant isolation. |
-| Provider outage/uncertain receipt | Bounded requests, cooldowns, outcome/uncertainty labels and explicit reconciliation | Public/old status does not prove current provider health or receipt. |
-| Dependency or secret risk | Lockfile, pinned runtime/container/actions, production npm audit and redacted pinned scanner | Snapshot/dependency checks do not cover all history, host secrets or system packages. |
+| Cross-workspace access | Verified identity, exact scope, parameterized SQL, forced restrictive RLS, ordinary-role privilege assertions | Public multi-tenant registration and scale still require independent validation |
+| Replay or forged approval | One-use opaque proof, distinct approver, immutable revision, authorization generations | Real multi-user pilot and lifecycle checks still required |
+| Credential exposure | Separate encrypted envelope, scoped AAD, metadata-only writer, status-only verifier, no logging/plaintext persistence | Key management and fresh installation consent are not enabled |
+| Uncertain execution | Transactional claim, lease expiry/fence, atomic daily budget, no automatic retry of ambiguity | Exactly-once external delivery is not claimed |
+| AI fabrication | Reviewed evidence, closed output and fallback | Not an unrestricted model tool agent; live accuracy unmeasured |
+| Supply chain | Lockfile, pinned CI, non-root container, secret scan and audit | No test proves absence of all vulnerabilities |
 
-Security controls are scoped to the current single-workspace prototype. Tests verify contracts; they do not prove universal security. Optional role credentials and passkeys are not a fully managed per-user identity or tenant system.
+Recovery is additive: preserve historical data, inspect approved evidence, redeploy the verified prior application revision if required, and never drop/restore over production. Keep credentials in authorized host secret settings; do not share them through source, screenshots or chat. Free hosting may sleep; this project does not claim continuous availability or a production SLA.
 
-## 8. Verification and measured evidence
+### Commercialization and next steps
 
-The public CI pipeline includes offline regression, real isolated PostgreSQL integration, network-disabled non-root container smoke testing, and checksum-pinned Gitleaks scanning. The production npm dependency audit is a separate vulnerability check.
+The near-term opportunity is a **small paid integration/service pilot**, not mass autonomous outreach. Start with a single consenting small team that spends material time on repetitive support/runbook questions and operational handoffs. Validate one workflow and one measurable outcome, agree on data scope/retention and human approvals, and charge for setup or support only after demonstrating value. Other possible offerings: a read-only incident review console, a custom internal knowledge assistant, or a workflow assurance package for a small software agency.
 
-**Verified feature baseline:** main `e7f1780a0fa98bd389862ad8bb0a3c7f2b2ba7ff`, [workspace preferences PR #25](https://github.com/Vijay07012006/SLACK_AI_AGENT/pull/25), [exact candidate CI](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions/runs/51390413733). The tested feature candidate passed 365 offline tests, both real disposable PostgreSQL suites, all four CI jobs, deterministic fictional demo generation and pinned redacted secret scanning. The disposable WebAuthn/HTTPS browser and namespace tests demonstrate controlled fixture behavior, not security certification of the live service.
+Before SaaS distribution: obtain actual independent second approver, design isolated key provisioning/rotation and fresh owner-authorized Slack OAuth, explicitly activate and validate scoped worker routing, complete retention/erasure/consent governance, establish abuse limits and cost telemetry, run tenant-separation and failure/recovery review, verify licensing and Slack distribution requirements, and measure real customer demand. No existing credential or legacy installation may be copied into the new vault. No paid infrastructure is required to demonstrate the present engineering prototype.
 
-A reproducible [synthetic HTTP benchmark](performance-http-baseline.md) used the actual authenticated loopback HTTP handler with mocked session and database adapters, 20 warm-ups and 100 sequential samples. In the Phase 5 UI fixture, p50 was 2.659 ms, p95 6.164 ms, p99 16.532 ms, mean 3.813 ms, maximum 65.126 ms, and response HTML size 52,827 bytes. This is a specific shared-host observation; it excludes real PostgreSQL, browser/CSS rendering, network/provider latency, cold start and production traffic. It establishes no causal speedup, SLA or production capacity. Existing independent PostgreSQL tests validate behavior, not hosted latency.
+### Interview demonstration
 
-Live checks are separate from local tests and static simulations. A deployed code revision and HTTP readiness do not prove that a specific Slack, model or provider transaction occurred. A provider's acceptance does not establish recipient delivery.
+1. Open the public fictional demo and standalone portfolio walkthrough; identify them as synthetic.
+2. Show the active vs dormant architecture and explain why authorization is separate from execution.
+3. Run `npm run evaluate:tenant` and inspect the actual CI artifacts and a real PostgreSQL integration test.
+4. Describe AES-GCM associated data, row-level scope, distinct human approval, lease fencing and why ambiguity is not retried.
+5. Explain limitations and proposed customer experiment. Be candid about self-learning and AI-assisted implementation; never present a fictional screenshot as live customer data.
 
-## 9. Reproduction, deployment and recovery
+**Repository:** [Vijay07012006/SLACK_AI_AGENT](https://github.com/Vijay07012006/SLACK_AI_AGENT) · [Earlier hosted fictional demo](https://slack-ai-operations-demo.onrender.com/) · [Standalone walkthrough](portfolio-tour.html) · [Case study](portfolio-case-study.md) · [Runbook](operations-runbook.md)
 
-Provision only authorized existing infrastructure within its budget. Start from [.env.example](../.env.example), the [operations runbook](operations-runbook.md) and [staging checklist](staging-checklist.md). Keep actual credentials in private host settings. Set exact HTTPS origin, distinct optional viewer token, intended private operator/channel, TLS and reviewed provider configuration. No production secret belongs in a demo, repository or local synthetic test.
-
-From a clean checkout: run `npm ci --ignore-scripts --no-audit --no-fund`, `npm test`, and `npm run demo` for credential-free demonstration at localhost:3000/demo. Run integration tests only against a separate fresh disposable loopback PostgreSQL database. The synthetic worker lab never runs as part of the deployed service.
-
-Before deployment, review exact passing CI, backup metadata, additive schema changes and safe count invariants. After deployment, verify expected revision, HTTPS health/readiness and unauthenticated access controls. Owner enrollment and provider checks are separate explicit actions. On failure, redeploy a verified prior application revision while retaining additive tables; do not drop/restore over live data. For authentication compromise, plan authorized fresh token rotation and containment. For uncertain delivery, review existing evidence and actual authorized receipts instead of resending blindly.
-
-Render free hosting can sleep; provider budgets and availability vary. The existing service is a Node deployment, not a guaranteed always-on worker or a production Docker migration. The public static demo is separately built from safe fictional fixtures.
-
-## 10. Current scope and future expansion
-
-The workspace preference addition demonstrates persistent scoped settings and an extensible namespace foundation, not tenant onboarding. Reads of defaults perform no insert; a new row is created only by an authenticated explicit owner save. The settings table has a transaction-local FORCE RLS policy, and a disposable two-namespace PostgreSQL test under an ordinary non-superuser, non-BYPASSRLS role verified separation. Parameterized application scope remains primary; the inspected administrative database connection had BYPASSRLS; the actual application role was not verified, and no production isolation guarantee is made. The configured deployment remains a single workspace with no new provider scopes, credentials, installation or onboarding.
-
-The product is not an unrestricted AI agent, enterprise-wide Slack connector, production lead scoring tool or autonomous marketing platform. It has no verified per-subject consent registry, public OAuth installation, complete tenant identity/isolation, enforceable always-on SLA or verified monetization. These features are separate design and policy work, not implied by an operator role or a public repository.
-
-For a future authorized product, priorities are enforceable tenant identity and isolation with scoped OAuth, purpose-specific consent/data retention, independently measured workloads, stronger recovery/observability, account-wide quota measurement, a reviewed distribution/license decision, and customer validation. Each should enter through a bounded design and test gate, not turn on legacy automation flags. No paid service is required for the current prototype's intended demonstration.
-
-## 11. Portfolio and interview narrative
-
-Position the project truthfully as a **security-first operations prototype integrating Slack, backend orchestration, database durability, bounded AI and authenticated UI**. Emphasize your own decisions, understanding, and validation; acknowledge AI-assisted implementation and review.
-
-A strong demonstration: (1) open the public fictional workflow lab, (2) explain the secure evidence/authorization/execution distinction, (3) show synthetic concurrency/replay evidence, (4) explain optional WebAuthn and recovery, (5) inspect the actual CI and benchmark methodology, and (6) describe scope limits and future tenant isolation rather than overstating autonomy.
-
-- What happens if an approval is replayed? A separate execution gate and unique durable row prevent new execution; a stale fence cannot settle.
-- Why restrict the LLM? Fixed public evidence and output validation avoid arbitrary invented facts and model-driven tool execution.
-- Why keep observability separate from recorded provider outcomes? Process counters reset, while recorded audit evidence is historical; neither alone proves current provider health.
-- Why PostgreSQL rather than another queue service? The small bounded manual flow can leverage transactions, uniqueness and lease/fencing without a new paid dependency.
-- What is the real value? Credible, reviewable engineering decisions under constrained infrastructure, not a claim of workplace ROI or autonomous CRM.
-
-[Source repository](https://github.com/Vijay07012006/SLACK_AI_AGENT) · [Fictional demo](https://slack-ai-operations-demo.onrender.com/) · [Architecture and API](portfolio-engineering.md) · [CI](https://github.com/Vijay07012006/SLACK_AI_AGENT/actions) · [Case study](portfolio-case-study.md)
-
-The repository has no repository-level license text on the reviewed baseline; package metadata reports ISC and does not establish a new MIT grant. Do not relicense without the owner's explicit decision.
+Package metadata reports ISC. A repository-wide license grant has not been established by package metadata alone. No customer ROI, adoption, Slack endorsement or paid revenue is claimed.

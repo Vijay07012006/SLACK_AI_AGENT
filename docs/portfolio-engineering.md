@@ -1,6 +1,6 @@
 # Engineering reference — Operations Studio
 
-Architecture and runbook index for the single-workspace prototype. Trust-boundary review against Phase 4 main `87a2c1e209a8f8ccc3670639164f80c47d4886c4`, integrated with Phase 5 UI main `a1c4ab9947e174bc25391d40a911d7fa66d7c6eb`. The visual refresh uses a locally served Manrope font with [license and provenance](fonts/README.md) and does not add a runtime font-provider call. This is not an independent security certification.
+Architecture and runbook index for the configured single-workspace prototype and isolated owner pilot. The following first diagram describes the existing single-workspace path; the tenant path is shown separately below. Trust-boundary review against Phase 4 main `87a2c1e209a8f8ccc3670639164f80c47d4886c4`, integrated with Phase 5 UI main `a1c4ab9947e174bc25391d40a911d7fa66d7c6eb`. The visual refresh uses a locally served Manrope font with [license and provenance](fonts/README.md) and does not add a runtime font-provider call. This is not an independent security certification.
 
 ## Deployment and trust boundaries
 
@@ -47,9 +47,37 @@ flowchart TB
   classDef safe fill:#eef6f2,stroke:#486d60,color:#173e2f
 ```
 
-The static demo has no runtime connection to the service or providers. OAuth/SSO, per-tenant identity, customer onboarding and fine-grained member permissions are not shipped. PostgreSQL's read operations are not equivalent to zero side effects for the separate explicitly confirmed diagnostic or session routes. No private or production endpoint appears in portfolio demos.
+The static demo has no runtime connection to the service or providers. Public tenant onboarding, general-purpose SSO and fine-grained member permissions are not shipped. The deployed owner pilot uses independently verified Slack identity, scoped membership and ordinary PostgreSQL roles. PostgreSQL's read operations are not equivalent to zero side effects for the separate explicitly confirmed diagnostic or session routes. No private or production endpoint appears in portfolio demos.
 
-### Boundaries by role
+### Isolated workspace pilot and dormant foundations
+
+```mermaid
+flowchart TD
+  A["Verified original Slack owner/private channel"] --> B["Short-lived pairing · revocable scoped session"]
+  B --> C["Private Operations Studio"]
+  C --> D[("Tenant preferences, templates, revisions, proposals")]
+  D --> E["Ordinary roles · parameterized scope · forced RLS"]
+  C --> Q["Fixed offline quality evidence"]
+  D -. "No execution route" .-> F["Distinct approval + generation-bound intent"]
+  F --> G["Atomic daily claim budget · fenced lease"]
+  A -. "No new OAuth route" .-> H["Fresh explicit consent · one-time claim"]
+  H --> J["Authenticated encrypted quarantine"]
+  J --> R["Local revocation · no provider routing"]
+  L[("Legacy scope and quarantine")] -. "Only reviewed import plan; no fallback" .-> D
+  X["Public fictional fixtures"] --> Y["Offline demo and walkthrough"]
+```
+
+The tenant Studio is live for the verified single-owner pilot only. Execution,
+new installation grant exchange, role/key provisioning and provider routing
+remain disabled. The worker's 30 claims per UTC day and two attempts per step
+are durable safety limits, not token/currency telemetry. The installation vault
+binds exact app/team/workspace/owner generations and bot identity using
+AES-256-GCM AAD and exposes no plaintext to callers. The legacy app and existing
+quarantine stay independent. See [tenant access](tenant-access.md),
+[execution](tenant-controlled-execution.md), [installation](tenant-installation-isolation.md),
+[quality evidence](tenant-quality-evidence.md), and [the current project report](project-report.md).
+
+## Boundaries by role
 
 - **Public:** fictional static demo, minimal liveness/readiness response and generic login; no owner records.
 - **Viewer (optional):** a distinct configured credential and aggregate retained-record count only, no operations, private evidence, passkey management or mutation.

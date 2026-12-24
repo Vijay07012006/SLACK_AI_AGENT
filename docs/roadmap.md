@@ -1,8 +1,10 @@
 # Slack AI Agent — engineering roadmap
 
-**Planning baseline:** 23 December 2026 · **Budget:** ₹0 additional spend · **Approach:** secure, measurable, incremental releases
+**Historical planning baseline:** 23 December 2026 · **Budget:** ₹0 additional spend · **Approach:** secure, measurable, incremental releases
 
-## 1. Where the project stands
+> Current status (24 December 2026): see the [current project report](project-report.md). The scoped owner Studio, tenant identity/migration foundations, dormant distinct-approval execution, encrypted installation isolation and tenant quality evidence were subsequently implemented and verified. The following baseline and proposals are retained as historical planning evidence, not current claims. Activation requires independent review and explicit owner/provider consent.
+
+## 1. Historical baseline
 
 This is a live, single-workspace portfolio deployment, not a production service with a contracted availability SLA.
 

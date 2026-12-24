@@ -14,6 +14,8 @@ for(const name of names)await fs.copyFile(path.join(source,name),path.join(targe
 const policy="default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 const html=renderDashboard(demoDashboardView()).replace('<meta charset="utf-8">',`<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer">`);
 await fs.writeFile(path.join(target,'index.html'),html);
+// Standalone portfolio walkthrough, no runtime script or provider connection.
+await fs.copyFile(path.join(root,'docs/portfolio-tour.html'),path.join(target,'portfolio-tour.html'));
 console.log('Built public-demo from fictional fixtures; no provider calls');
 
 // Also supply a self-contained offline preview. This separate file has an inline
