@@ -317,6 +317,82 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
    await p.query('DROP ROLE IF EXISTS '+role).catch(()=>{});
   }
  }
+ // Append-only tenant workflow definitions, proposals and approvals. Same
+ // resource UUID can exist in two tenants; the composite FK cannot cross them.
+ {
+  const {createTenantWorkflowStore,assertTenantWorkflowRuntime}=await import('../src/services/tenant-workflows.js');
+  const {randomBytes}=await import('node:crypto');const {default:pg}=await import('pg');
+  const a=randomUUID(),b=randomUUID(),ownerA=randomUUID(),ownerB=randomUUID(),adminA=randomUUID(),operatorA=randomUUID(),viewerA=randomUUID(),template=randomUUID(),run=randomUUID(),otherTemplate=randomUUID();
+  const role='tenant_workflow_lab_'+randomUUID().replaceAll('-','');
+  const local=new URL(raw);local.username=role;local.password=randomBytes(32).toString('hex');
+  const ordinary=new pg.Pool({connectionString:local.toString(),ssl:false,max:2});
+  const w=(workspaceId,principalId)=>({workspaceId,principalId});
+  const first=['database','release_evidence'],second=['database','recorded_diagnostics'];
+  try{
+   await p.query('CREATE ROLE '+role+' LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD '+ "'"+local.password+"'");
+   await p.query('GRANT USAGE ON SCHEMA agent_tenant TO '+role);
+   await p.query('GRANT SELECT ON agent_tenant.workspaces,agent_tenant.memberships TO '+role);
+   await p.query('GRANT SELECT,INSERT ON agent_tenant.workflow_templates,agent_tenant.workflow_revisions,agent_tenant.workflow_proposals,agent_tenant.workflow_approvals TO '+role);
+   await p.query("INSERT INTO agent_tenant.workspaces(id,state) VALUES($1,'active'),($2,'active')",[a,b]);
+   await p.query("INSERT INTO agent_tenant.memberships(workspace_id,principal_id,role,state) VALUES($1,$3,'owner','active'),($2,$4,'owner','active'),($1,$5,'admin','active'),($1,$6,'operator','active'),($1,$7,'viewer','active')",[a,b,ownerA,ownerB,adminA,operatorA,viewerA]);
+   const store=createTenantWorkflowStore(ordinary);
+   await assert.rejects(createTenantWorkflowStore(p).list(w(a,ownerA)),/privilege check failed/);
+   assert.deepEqual(await store.list(w(b,ownerA)),{status:'denied'});
+   assert.deepEqual(await store.createTemplate(w(a,operatorA),template,first),{status:'denied'});
+   assert.deepEqual(await store.createTemplate(w(a,viewerA),template,first),{status:'denied'});
+   assert.deepEqual(await store.createTemplate(w(a,adminA),template,first),{status:'created',revision:1});
+   assert.deepEqual(await store.createTemplate(w(b,ownerB),template,second),{status:'created',revision:1});
+   assert.deepEqual(await store.createTemplate(w(b,ownerB),otherTemplate,second),{status:'created',revision:1});
+   const edits=await Promise.all(Array.from({length:8},()=>store.appendRevision(w(a,adminA),template,1,second)));
+   assert.equal(edits.filter(x=>x.status==='created').length,1);
+   assert.equal(edits.filter(x=>x.status==='conflict').length,7);
+   assert.deepEqual(await store.propose(w(a,viewerA),run,template,1),{status:'denied'});
+   assert.deepEqual(await store.propose(w(a,operatorA),run,otherTemplate,1),{status:'conflict'});
+   assert.deepEqual(await store.propose(w(a,operatorA),run,template,1),{status:'proposed'});
+   assert.deepEqual(await store.propose(w(b,ownerB),run,template,1),{status:'proposed'});
+   assert.deepEqual(await store.approve(w(a,adminA),run),{status:'denied'});
+   assert.deepEqual(await store.approve(w(b,ownerB),run),{status:'conflict'});
+   const approves=await Promise.all(Array.from({length:8},()=>store.approve(w(a,ownerA),run)));
+   assert.equal(approves.filter(x=>x.status==='approved').length,1);
+   assert.equal(approves.filter(x=>x.status==='conflict').length,7);
+   const aa=await store.list(w(a,viewerA)),bb=await store.list(w(b,ownerB));
+   assert.deepEqual(aa.templates[0].steps,second);
+   assert.deepEqual(aa.proposals[0].steps,first);assert.equal(aa.proposals[0].state,'approval_recorded');
+   assert.deepEqual(bb.proposals[0].steps,second);assert.equal(bb.proposals[0].state,'proposed');
+   assert.equal((await ordinary.query('SELECT count(*)::int AS n FROM agent_tenant.workflow_proposals')).rows[0].n,0);
+   // RLS does not trust an extra broad permissive policy and composite FK
+   // refuses references to a definition in a different workspace.
+   await p.query('CREATE POLICY workflow_lab_permissive ON agent_tenant.workflow_proposals FOR ALL USING(true) WITH CHECK(true)');
+   const c=await ordinary.connect();
+   try{
+    await c.query('BEGIN');
+    await c.query("SELECT set_config('slack_agent.tenant_workspace',$1,true),set_config('slack_agent.tenant_principal',$2,true)",[a,operatorA]);
+    assert.equal((await c.query('SELECT * FROM agent_tenant.workflow_proposals WHERE workspace_id=$1',[b])).rowCount,0);
+    await assert.rejects(c.query('INSERT INTO agent_tenant.workflow_proposals(workspace_id,run_id,slot,template_id,revision,requested_by) VALUES($1,$2,2,$3,1,$4)',[a,randomUUID(),otherTemplate,operatorA]),e=>e.code==='23503');
+    await c.query('ROLLBACK');
+    await c.query('BEGIN');
+    await c.query("SELECT set_config('slack_agent.tenant_workspace',$1,true),set_config('slack_agent.tenant_principal',$2,true)",[a,operatorA]);
+    await assert.rejects(c.query('INSERT INTO agent_tenant.workflow_proposals(workspace_id,run_id,slot,template_id,revision,requested_by) VALUES($1,$2,2,$3,1,$4)',[b,randomUUID(),template,ownerB]),e=>e.code==='42501');
+   }finally{await c.query('ROLLBACK').catch(()=>{});c.release();}
+   await p.query('DROP POLICY workflow_lab_permissive ON agent_tenant.workflow_proposals');
+   await p.query('GRANT UPDATE ON agent_tenant.workflow_revisions TO '+role);
+   await assert.rejects(store.list(w(a,ownerA)),/privilege check failed/);
+   await p.query('REVOKE UPDATE ON agent_tenant.workflow_revisions FROM '+role);
+   for(let i=0;i<9;i++)assert.equal((await store.createTemplate(w(a,adminA),randomUUID(),first)).status,'created');
+   assert.deepEqual(await store.createTemplate(w(a,ownerA),randomUUID(),first),{status:'conflict'});
+   assert.equal((await store.createTemplate(w(b,ownerB),randomUUID(),first)).status,'created');
+   await p.query("UPDATE agent_tenant.memberships SET state='revoked' WHERE workspace_id=$1 AND principal_id=$2",[a,operatorA]);
+   assert.deepEqual(await store.propose(w(a,operatorA),randomUUID(),template,1),{status:'denied'});
+   await p.query("UPDATE agent_tenant.workspaces SET state='suspended' WHERE id=$1",[b]);
+   assert.deepEqual(await store.list(w(b,ownerB)),{status:'denied'});
+   const check=await ordinary.connect();try{await assertTenantWorkflowRuntime(check);}finally{check.release();}
+  }finally{
+   await ordinary.end();
+   await p.query('REVOKE ALL ON agent_tenant.workspaces,agent_tenant.memberships,agent_tenant.workflow_templates,agent_tenant.workflow_revisions,agent_tenant.workflow_proposals,agent_tenant.workflow_approvals FROM '+role).catch(()=>{});
+   await p.query('REVOKE USAGE ON SCHEMA agent_tenant FROM '+role).catch(()=>{});
+   await p.query('DROP ROLE IF EXISTS '+role).catch(()=>{});
+  }
+ }
  // Signed GitHub evidence store: all fixtures are fictional and local.
  {
   const {createGithubReleaseStore,readGithubReleaseEvidence}=await import('../src/services/github-release-events.js');
