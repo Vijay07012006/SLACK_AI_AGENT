@@ -4,7 +4,8 @@ import pg from 'pg';
 import express from 'express';
 import {databaseConfig} from './db-config.js';
 import {privateHeaders,exactOrigin} from './dashboard-http-auth.js';
-import {hasDuplicateHeader,escapeHTML} from './safety.service.js';
+import {hasDuplicateHeader} from './safety.service.js';
+import {renderTenantStudio} from '../dashboard/tenant-studio.js';
 import {hasExplicitTenantSelector} from './legacy-tenant-boundary.js';
 import {TENANT_COOKIE,tenantCookie,pairingConfiguration,tenantBrowserAuthorizationAllowed} from './tenant-pairing.js';
 import {createTenantPreferenceStore,assertTenantPreferencesRuntime} from './tenant-preferences.js';
@@ -66,8 +67,6 @@ const response=(res,result)=>{
 const providerView=result=>result.status!=='ok'?result:{status:'ok',
  bindings:result.bindings.map(b=>({provider:b.provider,proofKind:b.proof_kind,state:b.state})),
  evidence:result.evidence.map(e=>({runId:Number(e.run_id),attempt:e.attempt,sha:e.head_sha,conclusion:e.conclusion,updatedAt:e.updated_at}))};
-const h=value=>escapeHTML(String(value));
-const page=content=>'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tenant operations</title><link rel="stylesheet" href="/dashboard-assets/dashboard.css"></head><body><main id="main"><section class="panel"><div class="panel-head"><div><p class="eyebrow">VERIFIED TENANT PILOT</p><h1>Workspace operations</h1><p class="muted">Scoped records only · no execution or provider routing</p></div><a href="/tenant/session">Session</a></div><div class="ops-grid">'+content+'</div></section></main></body></html>';
 
 export function registerTenantDataRoutes(app,agent,env=process.env){
  let inFlight=0;
@@ -118,9 +117,9 @@ export function registerTenantDataRoutes(app,agent,env=process.env){
  app.get('/tenant/data',gate,run(async(_req,res,identity)=>{
   const safe=async(name,method)=>{const r=runtime(name);if(r?.verified!==true)return null;try{const v=await r.store[method](identity);return v.status==='ok'?v:null;}catch{return null;}};
   const pref=await safe('preferences','read'),work=await safe('workflows','list'),providers=await safe('providers','list');
-  const card=(name,body,link)=>'<div class="check-provider"><strong>'+name+'</strong><p>'+body+'</p>'+(link?'<a href="'+link+'">View scoped data</a>':'')+'</div>';
-  return res.send(page(card('Preferences',pref?h(pref.preferences.observationMinutes)+' min · '+h(pref.preferences.density):'Unavailable',pref?'/tenant/data/preferences':'')+
-   card('Workflow registry',work?h(work.templates.length)+' templates · '+h(work.proposals.length)+' proposals':'Unavailable',work?'/tenant/data/workflows':'')+
-   card('Provider quarantine',providers?h(providers.bindings.length)+' bindings · '+h(providers.evidence.length)+' signed receipts':'Unavailable',providers?'/tenant/data/providers':'')));
+  // Only the authenticated HTML shell can load the fixed same-origin UI.
+  // JSON endpoints retain the stricter default CSP and existing gates.
+  headers(res).set('Content-Security-Policy',"default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'");
+  return res.send(renderTenantStudio({preferences:pref,workflows:work,providers}));
  }));
 }

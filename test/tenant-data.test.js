@@ -51,7 +51,14 @@ test('actual scoped data routes require verified tenant cookie, strict origin, p
   assert.equal((await post('/tenant/data/workflows/proposals',{runId,templateId,revision:2})).status,201);
   assert.equal((await post('/tenant/data/workflows/execute',{runId})).status,404);
   const providers=await (await get('/tenant/data/providers')).text();assert.doesNotMatch(providers,/private-fixture|secret-fixture/);
-  const console=await get('/tenant/data');assert.equal(console.status,200);assert.equal(console.headers.get('cache-control'),'no-store');assert.match(await console.text(),/Workspace operations/);
+  const console=await get('/tenant/data');assert.equal(console.status,200);assert.equal(console.headers.get('cache-control'),'no-store');
+  assert.match(console.headers.get('content-security-policy'),/script-src 'self'; connect-src 'self'/);
+  assert.match(console.headers.get('content-security-policy'),/form-action 'none'/);
+  assert.match(await console.text(),/Workspace operations/);
+  const json=await get('/tenant/data/preferences');assert.doesNotMatch(json.headers.get('content-security-policy'),/script-src|connect-src/);
+  assert.equal((await get('/tenant/data',{})).status,401);
+  assert.equal((await get('/tenant/data',{cookie,'sec-fetch-site':'cross-site','sec-fetch-mode':'cors'})).status,403);
+  assert.equal((await post('/tenant/data/workflows/proposals',{runId,templateId,revision:2},{origin:'https://evil.invalid',cookie})).status,403);
   agent.tenantDataRuntimes.preferences.verified=false;assert.equal((await get('/tenant/data/preferences')).status,503);assert.equal((await get('/tenant/data/workflows')).status,200);
   valid=false;assert.equal((await get('/tenant/data/workflows')).status,401);
   for(const r of Object.values(agent.tenantDataRuntimes))r.verified=false;
