@@ -31,10 +31,9 @@ with strict fields and current target inventory. The in-process proof expires in
 60 seconds and is single-use. It returns review-required status, safe candidate
 definitions, explicit conflict/unmapped/archive/capacity counts and an internal
 digest of target and proposed content. It does not connect to any database or
-execute an import. A future production apply service must reauthenticate, obtain
-explicit owner review of the exact content, authorize each write in the target
-transaction, recheck source/target snapshots and record an immutable migration
-receipt. A plan digest identifies content; it is not a signature, proof of
+execute an import. The dormant reviewed-template apply foundation below requires fresh proof,
+explicit review, target fencing and an immutable receipt; a future production
+route additionally needs trusted source revalidation. A plan digest identifies content; it is not a signature, proof of
 approval, or authorization credential. No raw digest, IDs, private values or
 actual inventory are written to public reports. Capacity failures do not select
 an arbitrary subset.
@@ -81,3 +80,48 @@ created. No production credentials or records are accepted.
 
 The rehearsal is not authorization for production import, an existing provider
 scope change, expanded distribution, or paid hosting.
+
+## Audited single-template apply foundation
+
+The next additive release introduced `agent_tenant.migration_receipts` and an
+internal, **dormant** workflow-only writer. A current verified workspace owner
+may explicitly select one candidate from an original unexpired review plan,
+confirm the exact plan digest, and present a new independently verified
+owner/private-channel proof bound to the same workspace, principal and
+namespace. Cloned plans/capabilities are not accepted. Plans expire after five
+minutes; scope and apply capabilities expire after one minute and are one-use.
+A mixed preference import is refused; preference preservation/restore remains
+separate. No historical actor attribution is fabricated.
+
+The writer consumes the in-memory review capability before connecting to its
+separate ordinary role. It checks exact schema/table grants, non-elevated
+session identity, forced RLS and fresh active owner state, and shares the
+per-workspace template advisory lock. In a serializable transaction it
+compares the complete reviewed target template-ID inventory, checks capacity,
+conflict, semantic duplicate of any current definition, and replay. It creates
+only a first revision of the reviewed allowlisted definition, then records the
+original legacy version and internal review digest with the new owner and
+revision. Root, revision and receipt commit atomically or roll back together.
+The receipt has a workspace-composite key and unique plan digest, an exact
+first-revision reference, restrictive owner RLS, immutable update/delete
+policies and no public grants. The new role is designed for SELECT/INSERT on
+only those three workflow relations and SELECT on the identity relations;
+existing roles receive nothing. It has no access to legacy tables, preferences,
+proposals, approval, sessions, provider or member data.
+
+This is an import of the **reviewed snapshot**, not an assertion that mutable
+legacy data still has the same version after review. There is no live source
+connection or privileged dual-scope reader. Before enabling any owner-facing
+apply route, an independent trusted source adapter must verify exact current
+app/team/channel/owner, re-read the minimum permitted source projection,
+reconcile the source snapshot/version and produce a new reviewed plan when
+anything changes. The receipt digest is internal binding evidence, not a
+signature or remote authorization proof. The scoped application credential and
+ability to set transaction-local context remain trusted.
+
+The synthetic two-database lab now also exercises the dedicated migration
+login, actual atomic receipt creation, copied first revision, revoked actor,
+wrong scope, stale target, duplicate definition, replay, unexpected privilege
+grants and forced rollback at receipt insertion. It verifies source records
+remain intact. No real imports, production migration credentials, HTTP routes,
+scope expansions or provider actions are enabled by this schema release.

@@ -41,3 +41,24 @@ test('review digest binds canonical target inventory even when candidates and co
  assert.deepEqual(one.imports,changed.imports);assert.deepEqual(one.counts,changed.counts);
  assert.equal(one.digest,reordered.digest);assert.notEqual(one.digest,changed.digest);
 });
+
+test('fresh same-owner proof, original plan and explicit exact reviewed template are required',async()=>{
+ const {confirmReviewedTemplateImport,consumeReviewedTemplateImport}=await import('../src/services/tenant-migration-plan.js');
+ const p=proof(),a=row(p.namespace),b=row(p.namespace);
+ const plan=planLegacyMigration(p,{preferences:[],templates:[a,b]},empty);
+ const selection={digest:plan.digest,templateId:a.id,confirm:true};
+ assert.equal(confirmReviewedTemplateImport({...plan},proof(),selection),null);
+ assert.equal(confirmReviewedTemplateImport(plan,proof(),{...selection,confirm:false}),null);
+ assert.equal(confirmReviewedTemplateImport(plan,proof(),{...selection,digest:'a'.repeat(64)}),null);
+ assert.equal(confirmReviewedTemplateImport(plan,proof(),{...selection,templateId:randomUUID()}),null);
+ const different= createMigrationScope({...facts,auth:{...facts.auth,team_id:'TOTHER'},user:{...facts.user,user:{...facts.user.user,team_id:'TOTHER'}}},owner,env);
+ assert.equal(confirmReviewedTemplateImport(plan,different,selection),null);
+ const cap=confirmReviewedTemplateImport(plan,proof(),selection);assert.ok(cap);
+ assert.equal(consumeReviewedTemplateImport({...cap}),null);
+ assert.equal(confirmReviewedTemplateImport(plan,proof(),selection),null);
+ const chosen=consumeReviewedTemplateImport(cap);
+ assert.equal(chosen.template.id,a.id);assert.equal(chosen.digest,plan.digest);
+ assert.deepEqual(chosen.targetIds,[]);assert.equal(consumeReviewedTemplateImport(cap),null);
+ const p2=proof(),mixed=planLegacyMigration(p2,{preferences:[{namespace:p2.namespace,observationMinutes:15,density:'compact'}],templates:[a]},empty);
+ assert.equal(confirmReviewedTemplateImport(mixed,proof(),{digest:mixed.digest,templateId:a.id,confirm:true}),null);
+});
