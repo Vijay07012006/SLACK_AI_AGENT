@@ -96,6 +96,7 @@ Start from [.env.example](.env.example) and the [operations runbook](docs/operat
 | [Passkeys and sessions](docs/owner-passkeys.md) | Enrollment, revocation and recovery |
 | [Workspace preferences](docs/workspace-preferences.md) | Scoped settings, explicit save and database policy |
 | [Tenant migration](docs/tenant-migration.md) | Legacy routing boundary and staged tenant-data migration |
+| [Tenant lifecycle](docs/tenant-lifecycle.md) | Review-only candidate planning and isolated logical restore rehearsal |
 | [Workspace authorization](docs/tenant-access.md) | Role matrix, isolated tenant access and opt-in verified owner check |
 | [GitHub release evidence](docs/github-release-events.md) | Optional signed CI event history, durable replay protection and safe activation |
 | [Durable workflow engine](docs/durable-workflows.md) | Versioned read-only steps, approval, due times and fenced recovery |
