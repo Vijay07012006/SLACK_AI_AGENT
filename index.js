@@ -1,3 +1,4 @@
+import {createOptionalTenantDataRuntimes,registerTenantDataRoutes,tenantDataAvailable} from './src/services/tenant-data.js';
 import {createOptionalTenantPairing,createTenantPairingController,registerTenantPairingRoutes} from './src/services/tenant-pairing.js';
 import {legacyTenantBoundary,assertSingleWorkspaceMode} from './src/services/legacy-tenant-boundary.js';
 import {registerSlackOAuthRoutes} from './src/services/slack-oauth-readiness.js';
@@ -125,6 +126,7 @@ export class SlackAIAgent {
     this.tenantRuntime = createOptionalTenantRuntime();
     this.tenantPairingRuntime=createOptionalTenantPairing();
     this.tenantPairingController=createTenantPairingController(this);
+    this.tenantDataRuntimes=createOptionalTenantDataRuntimes();
     logger.info("Tenant access startup: "+(process.env.TENANT_ACCESS_ENABLED!=='true'?'disabled':this.tenantRuntime?'configured':'invalid_configuration'));
     this.dependencies = {analyzeWithAI};
     logger.info(`Autonomous Decision Engine enabled: ${this.autonomousEnabled}`);
@@ -292,7 +294,8 @@ export class SlackAIAgent {
     registerDashboardAssets(this.app);
     const sessionStore=this.dashboardSessionStore??createDashboardSessionStore(this.pool);
     const auth=(allowViewer=false)=>sessionDashboardAuth(sessionStore,process.env,{allowViewer});
-    registerTenantPairingRoutes(this.app,this.tenantPairingController,auth());
+    registerTenantPairingRoutes(this.app,this.tenantPairingController,auth(),process.env,{dataAvailable:()=>tenantDataAvailable(this)});
+    registerTenantDataRoutes(this.app,this);
     const passkeysAvailable=registerDashboardPasskeyRoutes(this.app,this,auth(),express.json({limit:"32kb",strict:true}));
     registerDashboardSessionRoutes(this.app,sessionStore,express.urlencoded({extended:false,limit:"6kb",parameterLimit:2}),process.env,{passkeysAvailable});
     registerOperationsActions(this.app,this,auth(),sessionMutationOrigin());
@@ -426,6 +429,9 @@ export class SlackAIAgent {
       if(this.tenantPairingRuntime&&!this.tenantPairingProbePromise){
         this.tenantPairingProbePromise=this.tenantPairingRuntime.probe().then(()=>logger.info('Tenant pairing startup probe: passed')).catch(()=>logger.warn('Tenant pairing startup probe: failed'));
       }
+      for(const [name,runtime] of Object.entries(this.tenantDataRuntimes??{})){
+        runtime.probe().then(()=>logger.info('Tenant '+name+' startup probe: passed')).catch(()=>logger.warn('Tenant '+name+' startup probe: failed'));
+      }
       // Legacy member digests and outreach follow-ups are not scheduled,
       // regardless of previously configured environment flags.
       this.cronTasks = [];
@@ -469,6 +475,7 @@ export class SlackAIAgent {
       if(this.server)await new Promise((resolve,reject)=>{const kill=setTimeout(()=>this.server.closeAllConnections?.(),3000);this.server.close(err=>{clearTimeout(kill);err?reject(err):resolve()});});
       if(this.tenantRuntime)await this.tenantRuntime.close();
       if(this.tenantPairingRuntime)await this.tenantPairingRuntime.close();
+      for(const runtime of Object.values(this.tenantDataRuntimes??{}))await runtime.close();
       await closeDatabase();
     })();
     return this.stopPromise;

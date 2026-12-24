@@ -92,7 +92,7 @@ export async function initTenantProviderEvidence(c){
  }
 }
 
-export async function assertTenantProviderRuntime(c){
+export async function assertTenantProviderRuntime(c,{readOnly=false}={}){
  const r=await q(c,`SELECT (
  current_user=session_user AND NOT r.rolsuper AND NOT r.rolbypassrls AND NOT r.rolcreaterole AND NOT r.rolcreatedb AND NOT r.rolreplication
  AND NOT EXISTS (SELECT 1 FROM pg_roles other WHERE other.oid<>r.oid AND pg_has_role(r.oid,other.oid,'MEMBER'))
@@ -109,19 +109,20 @@ export async function assertTenantProviderRuntime(c){
  WHERE NOT has_table_privilege(current_user,t.name,'SELECT') OR NOT row_security_active(t.name)
  OR has_table_privilege(current_user,t.name,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(current_user,t.name,'INSERT,UPDATE,REFERENCES'))
  AND NOT EXISTS (SELECT 1 FROM unnest(ARRAY['agent_tenant.provider_bindings','agent_tenant.provider_binding_revocations','agent_tenant.provider_release_evidence']) t(name)
- WHERE NOT row_security_active(t.name) OR NOT has_table_privilege(current_user,t.name,'SELECT') OR NOT has_table_privilege(current_user,t.name,'INSERT')
+ WHERE NOT row_security_active(t.name) OR NOT has_table_privilege(current_user,t.name,'SELECT')
+ OR ${readOnly?"has_table_privilege(current_user,t.name,'INSERT') OR has_any_column_privilege(current_user,t.name,'INSERT')":"NOT has_table_privilege(current_user,t.name,'INSERT')"}
  OR has_table_privilege(current_user,t.name,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(current_user,t.name,'UPDATE,REFERENCES'))
  ) AS safe FROM pg_roles r WHERE rolname=current_user`);
  if(r.rows.length!==1||r.rows[0].safe!==true)throw Error('Tenant provider runtime privilege check failed');
 }
 const denied=()=>({status:'denied'}),conflict=()=>({status:'conflict'});
-export function createTenantProviderStore(pool){
+export function createTenantProviderStore(pool,{readOnly=false}={}){
  async function tx(identity,write,work){
-  if(!identity||!id(identity.workspaceId)||!id(identity.principalId))return denied();
+  if((write&&readOnly)||!identity||!id(identity.workspaceId)||!id(identity.principalId))return denied();
   const w=identity.workspaceId,p=identity.principalId,c=await pool.connect();let committed=false;
   try{
    await q(c,write?'BEGIN':'BEGIN READ ONLY');await q(c,"SET LOCAL statement_timeout='3s'");await q(c,"SET LOCAL lock_timeout='2s'");
-   await assertTenantProviderRuntime(c);
+   await assertTenantProviderRuntime(c,{readOnly});
    await q(c,"SELECT set_config('slack_agent.tenant_workspace',$1,true),set_config('slack_agent.tenant_principal',$2,true)",[w,p]);
    if(write)await q(c,"SELECT pg_advisory_xact_lock(hashtext('slack-agent-tenant-provider-v1:' || $1))",[w]);
    const r=await q(c,`SELECT m.role FROM agent_tenant.memberships m JOIN agent_tenant.workspaces w ON w.id=m.workspace_id

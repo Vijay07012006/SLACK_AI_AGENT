@@ -509,6 +509,85 @@ test('real PostgreSQL migration, lock, durable claims and replay control',async(
    await p.query('DROP ROLE IF EXISTS '+role).catch(()=>{});
   }
  }
+ // Integrated tenant data API with four distinct ordinary database pools,
+ // real session proof and identical workflow IDs in two fictional workspaces.
+ {
+  const {createTenantSessionStore}=await import('../src/services/tenant-sessions.js');
+  const {createTenantPreferenceStore}=await import('../src/services/tenant-preferences.js');
+  const {createTenantWorkflowStore}=await import('../src/services/tenant-workflows.js');
+  const {createTenantProviderStore,assertTenantProviderRuntime}=await import('../src/services/tenant-provider-evidence.js');
+  const {createTenantPairingController,pairingConfiguration,TENANT_COOKIE}=await import('../src/services/tenant-pairing.js');
+  const {registerTenantDataRoutes}=await import('../src/services/tenant-data.js');
+  const {verifiedSlackCommandIdentity}=await import('../src/services/slack-tenant-identity.js');
+  const {randomBytes}=await import('node:crypto');const {default:pg}=await import('pg');
+  const random=()=>randomBytes(32).toString('base64url'),env={TENANT_DATA_ENABLED:'true',TENANT_PAIRING_ENABLED:'true',TENANT_PAIRING_TEAM_ID:'TDATAFIXTUREA',TENANT_PAIRING_OWNER_SLACK_ID:'UDATAFIXTURE',TENANT_PAIRING_APP_ID:'ADATAFIXTURE',SLACK_PRIVATE_CHANNEL_ID:'CDATAFIXTURE',SLACK_OPERATOR_IDS:'UDATAFIXTURE',DASHBOARD_ORIGIN:'https://agent.example.invalid'};
+  const sdk=(team)=>{
+   const command={command:'/analyze',team_id:team,user_id:env.TENANT_PAIRING_OWNER_SLACK_ID,api_app_id:env.TENANT_PAIRING_APP_ID,channel_id:env.SLACK_PRIVATE_CHANNEL_ID};
+   const context={teamId:team,userId:command.user_id,botId:'BDATAFIXTURE',botUserId:'UDATABOT',isEnterpriseInstall:false};
+   const auth={ok:true,team_id:team,user_id:context.botUserId,bot_id:context.botId};
+   const channel={ok:true,channel:{id:command.channel_id,is_private:true,is_member:true,is_ext_shared:false,is_shared:false,is_org_shared:false,is_im:false,is_mpim:false,is_archived:false}};
+   return verifiedSlackCommandIdentity(command,context,auth,channel,env);
+  };
+  const a=sdk(env.TENANT_PAIRING_TEAM_ID),b=sdk('TDATAFIXTUREB'),template=randomUUID(),run=randomUUID();
+  const roleSpecs=[
+   ['session','SELECT,INSERT,UPDATE','agent_tenant.login_challenges,agent_tenant.browser_sessions'],
+   ['pref','SELECT,INSERT,UPDATE','agent_tenant.workspace_preferences'],
+   ['flow','SELECT,INSERT','agent_tenant.workflow_templates,agent_tenant.workflow_revisions,agent_tenant.workflow_proposals,agent_tenant.workflow_approvals'],
+   ['provider','SELECT','agent_tenant.provider_bindings,agent_tenant.provider_binding_revocations,agent_tenant.provider_release_evidence']
+  ];
+  const roles=[];
+  try{
+   for(const [key,grants,tables] of roleSpecs){
+    const name='tenant_data_'+key+'_'+randomUUID().replaceAll('-','');
+    const u=new URL(raw);u.username=name;u.password=random();
+    await p.query('CREATE ROLE '+name+' LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD '+ "'"+u.password+"'");
+    const pool=new pg.Pool({connectionString:u.toString(),ssl:false,max:2});roles.push({key,name,pool,tables});
+    await p.query('GRANT USAGE ON SCHEMA agent_tenant TO '+name);
+    await p.query('GRANT SELECT ON agent_tenant.workspaces,agent_tenant.memberships TO '+name);
+    await p.query('GRANT '+grants+' ON '+tables+' TO '+name);
+   }
+   const pools=Object.fromEntries(roles.map(r=>[r.key,r.pool]));
+   const sessions=createTenantSessionStore(pools.session),prefs=createTenantPreferenceStore(pools.pref),flows=createTenantWorkflowStore(pools.flow),providers=createTenantProviderStore(pools.provider,{readOnly:true});
+   await p.query("INSERT INTO agent_tenant.workspaces(id,state) VALUES($1,'active'),($2,'active')",[a.workspaceId,b.workspaceId]);
+   await p.query("INSERT INTO agent_tenant.memberships(workspace_id,principal_id,role,state) VALUES($1,$3,'owner','active'),($2,$4,'owner','active')",[a.workspaceId,b.workspaceId,a.principalId,b.principalId]);
+   const binder=random(),proof=await sessions.issueChallenge(a,binder),token=(await sessions.exchange(proof.code,binder,{expectedIdentity:a,ownerOnly:true})).token;
+   assert.ok(token);
+   assert.equal((await prefs.save(b,{observationMinutes:15,density:'compact'},null)).status,'saved');
+   assert.equal((await flows.createTemplate(b,template,['database','recorded_diagnostics'])).status,'created');
+   // Only fictional metadata, inserted under the disposable administrator.
+   await p.query("INSERT INTO agent_tenant.provider_bindings(workspace_id,binding_id,slot,provider,account_id,resource_id,proof_kind,registered_by) VALUES($1,$2,1,'slack','TDATAFIXTUREB','ADATAFIXTURE','sdk_team',$3)",[b.workspaceId,randomUUID(),b.principalId]);
+   const providerClient=await pools.provider.connect();
+   try{await assertTenantProviderRuntime(providerClient,{readOnly:true});await assert.rejects(assertTenantProviderRuntime(providerClient),/privilege check failed/);}
+   finally{providerClient.release();}
+   const agent={ready:true,privateChannelVerified:true,slackConnected:true,tenantPairingRuntime:{verified:true,config:pairingConfiguration(env),store:sessions},tenantDataRuntimes:{preferences:{verified:true,store:prefs},workflows:{verified:true,store:flows},providers:{verified:true,store:providers}}};
+   agent.tenantPairingController=createTenantPairingController(agent,env);
+   const testApp=express();registerTenantDataRoutes(testApp,agent,env);
+   const server=testApp.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
+   try{
+    const url='http://127.0.0.1:'+server.address().port,cookie=TENANT_COOKIE+'='+token;
+    const get=path=>fetch(url+path,{headers:{cookie}});
+    const post=(path,body)=>fetch(url+path,{method:'POST',headers:{cookie,origin:env.DASHBOARD_ORIGIN,'content-type':'application/json'},body:JSON.stringify(body)});
+    assert.deepEqual((await (await get('/tenant/data/preferences')).json()).preferences,{observationMinutes:60,density:'comfortable',version:null});
+    assert.equal((await post('/tenant/data/preferences',{observationMinutes:60,density:'compact',expectedVersion:null})).status,200);
+    assert.equal((await post('/tenant/data/preferences',{observationMinutes:15,density:'comfortable',expectedVersion:null})).status,409);
+    assert.deepEqual((await prefs.read(b)).preferences,{observationMinutes:15,density:'compact',version:0});
+    assert.deepEqual((await (await get('/tenant/data/workflows')).json()).templates,[]);
+    assert.equal((await post('/tenant/data/workflows/templates',{templateId:template,steps:['database','release_evidence']})).status,201);
+    assert.equal((await post('/tenant/data/workflows/proposals',{runId:run,templateId:template,revision:1})).status,201);
+    assert.equal((await post('/tenant/data/workflows/revisions',{templateId:template,expectedRevision:1,steps:['database']})).status,201);
+    const listed=await (await get('/tenant/data/workflows')).json();assert.deepEqual(listed.templates[0].steps,['database']);assert.deepEqual(listed.proposals[0].steps,['database','release_evidence']);
+    assert.deepEqual((await flows.list(b)).templates[0].steps,['database','recorded_diagnostics']);
+    assert.deepEqual((await (await get('/tenant/data/providers')).json()).bindings,[]);
+    assert.equal((await providers.list(b)).bindings.length,1);
+    const html=await (await get('/tenant/data')).text();assert.match(html,/Workspace operations/);assert.doesNotMatch(html,/TDATAFIXTUREB/);
+    await p.query("UPDATE agent_tenant.memberships SET state='revoked' WHERE workspace_id=$1 AND principal_id=$2",[a.workspaceId,a.principalId]);
+    assert.equal((await get('/tenant/data/preferences')).status,401);
+    assert.equal((await post('/tenant/data/workflows/templates',{templateId:randomUUID(),steps:['database']})).status,401);
+   }finally{await new Promise(r=>server.close(r));}
+  }finally{
+   for(const r of roles){await r.pool.end();await p.query('REVOKE ALL ON agent_tenant.workspaces,agent_tenant.memberships,'+r.tables+' FROM '+r.name).catch(()=>{});await p.query('REVOKE USAGE ON SCHEMA agent_tenant FROM '+r.name).catch(()=>{});await p.query('DROP ROLE IF EXISTS '+r.name).catch(()=>{});}
+  }
+ }
  // Signed GitHub evidence store: all fixtures are fictional and local.
  {
   const {createGithubReleaseStore,readGithubReleaseEvidence}=await import('../src/services/github-release-events.js');
