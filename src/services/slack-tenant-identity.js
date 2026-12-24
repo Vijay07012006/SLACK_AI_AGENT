@@ -1,7 +1,8 @@
 import {createHash} from 'node:crypto';
 import pg from 'pg';
+import {neon,neonConfig} from '@neondatabase/serverless';
 import {databaseConfig} from './db-config.js';
-import {createTenantAccessStore} from './tenant-access.js';
+import {createTenantAccessStore,createTenantHttpAccessStore} from './tenant-access.js';
 import {isVerifiedPrivateChannel} from './private-channel.js';
 import {isOperator} from './safety.service.js';
 
@@ -9,6 +10,7 @@ const teamId=value=>typeof value==='string'&&/^T[A-Z0-9]{1,79}$/.test(value)&&va
 const userId=value=>typeof value==='string'&&/^U[A-Z0-9]{1,79}$/.test(value)&&value.trim()===value;
 const botId=value=>typeof value==='string'&&/^B[A-Z0-9]{1,79}$/.test(value)&&value.trim()===value;
 const verifiedBootstrapIdentities=new WeakSet();
+const neonHost=host=>typeof host==='string'&&/^ep-[a-z0-9-]+(?:\.[a-z0-9-]+)+\.neon\.tech$/.test(host);
 const noEnterprise=value=>value===undefined||value===null||value==='';
 const exactTeam=(auth)=>auth?.ok===true&&teamId(auth.team_id)&&userId(auth.user_id)&&botId(auth.bot_id)&&noEnterprise(auth.enterprise_id)&&auth.is_enterprise_install!==true&&auth.is_enterprise_install!=='true';
 
@@ -86,6 +88,22 @@ export function createOptionalTenantRuntime(env=process.env){
  if(env.TENANT_ACCESS_ENABLED!=='true'||!env.TENANT_DATABASE_URI||env.TENANT_DATABASE_URI===env.DATABASE_URI)return null;
  try{
   const config=databaseConfig({DATABASE_URI:env.TENANT_DATABASE_URI,DB_SSL_ENABLED:env.DB_SSL_ENABLED});
+  const transport=env.TENANT_DATABASE_TRANSPORT??'tcp';
+  if(transport==='neon_https'){
+   // Only the official HTTPS endpoint derived from a validated Neon host is
+   // allowed. No generic HTTP proxy, URL override, or admin/legacy URI fallback.
+   const u=new URL(config.connectionString);
+   if(!neonHost(u.hostname)||
+      u.username!=='slack_agent_tenant_reader'||!u.password||(u.port&&u.port!=='5432')||
+      !/^\/[a-zA-Z0-9_]+$/.test(u.pathname))return null;
+   // Pin the official database endpoint (the same HTTPS transport tested
+   // during provisioning). Reject arbitrary destinations and redirects.
+   neonConfig.fetchEndpoint=host=>{if(!neonHost(host))throw Error('Invalid Neon endpoint');return 'https://'+host+'/sql';};
+   const sql=neon(config.connectionString,{fetchOptions:{redirect:'error'}});
+   const store=createTenantHttpAccessStore(sql);
+   return {store,probe:()=>store.probe(),close:async()=>{}};
+  }
+  if(transport!=='tcp')return null;
   const pool=new pg.Pool({...config,max:2,connectionTimeoutMillis:3000,idleTimeoutMillis:10000});
   pool.on('error',()=>{});
   return {store:createTenantAccessStore(pool),close:()=>pool.end()};
