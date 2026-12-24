@@ -89,7 +89,11 @@ test('global single flight and five-minute cooldown count failures without retri
 test('actual Slack handler routes exact release only, ACKs before access and responds privately without unfurls',async()=>{
  const old=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
  const h=harness();const handlers=new Map(),out=[],events=[];
- const oldFetch=globalThis.fetch;const replies=[json(ref),json({workflow_runs:[run]})];globalThis.fetch=async()=>{events.push("fetch");return replies.shift();};
+ // The real handler intentionally uses wall time. Keep this synthetic
+ // successful run fresh regardless of the day CI executes; the unit harness
+ // above continues to exercise explicit stale evidence with its fixed clock.
+ const current=Date.now(),freshRun={...run,created_at:new Date(current-120000).toISOString().slice(0,19)+'Z',updated_at:new Date(current-60000).toISOString().slice(0,19)+'Z'};
+ const oldFetch=globalThis.fetch;const replies=[json(ref),json({workflow_runs:[freshRun]})];globalThis.fetch=async()=>{events.push("fetch");return replies.shift();};
  const a=Object.create(SlackAIAgent.prototype);
  a.ready=true;a.stopping=false;a.webClient=h.client;
  a.slackApp={event(){},error(){},command(name,handler){handlers.set(name,handler);},action(){}};
