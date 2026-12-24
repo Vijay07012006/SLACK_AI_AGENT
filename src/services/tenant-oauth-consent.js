@@ -69,6 +69,11 @@ export async function initTenantOAuthConsent(c){
    OR NEW.created_at<>OLD.created_at OR NEW.expires_at<>OLD.expires_at THEN RAISE EXCEPTION 'immutable consent binding'; END IF;
   IF OLD.stage='pending' AND NEW.stage='claimed' THEN
    IF NEW.claimed_at IS NULL OR NEW.claimed_at>clock_timestamp() OR OLD.expires_at<=clock_timestamp() THEN RAISE EXCEPTION 'consent expired'; END IF;
+  ELSIF OLD.stage='claimed' AND NEW.stage='complete' THEN
+   IF NEW.claimed_at IS DISTINCT FROM OLD.claimed_at OR OLD.expires_at<=clock_timestamp() THEN RAISE EXCEPTION 'invalid consent transition'; END IF;
+   IF NOT EXISTS(SELECT 1 FROM agent_tenant.installation_credentials v WHERE v.workspace_id=NEW.workspace_id AND v.installation_id=NEW.installation_id
+    AND v.owner_id=NEW.owner_id AND v.owner_generation=NEW.owner_generation AND v.workspace_generation=NEW.workspace_generation
+    AND v.team_id=NEW.team_id AND v.app_id=NEW.app_id AND v.key_id=NEW.key_id AND v.bot_scope=NEW.bot_scope) THEN RAISE EXCEPTION 'invalid consent transition'; END IF;
   ELSIF OLD.stage='claimed' AND NEW.stage='uncertain' THEN
    IF NEW.claimed_at IS DISTINCT FROM OLD.claimed_at THEN RAISE EXCEPTION 'immutable claim time'; END IF;
   ELSE RAISE EXCEPTION 'invalid consent transition'; END IF;

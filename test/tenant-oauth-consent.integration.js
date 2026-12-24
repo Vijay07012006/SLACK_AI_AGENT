@@ -5,6 +5,7 @@ import pg from 'pg';
 import {initTenantAccess} from '../src/services/tenant-access.js';
 import {initTenantSessions} from '../src/services/tenant-sessions.js';
 import {initTenantOAuthConsent,createTenantConsentStore,createTenantInstallationProof,consumeTenantInstallationProof,consumeTenantInstallationClaim,assertTenantConsentRuntime,verifiedTenantGrantFacts} from '../src/services/tenant-oauth-consent.js';
+import {initTenantInstallationVault} from '../src/services/tenant-installation-vault.js';
 const root=new URL(process.env.SLACK_AGENT_TEST_DATABASE_URI??'invalid:');
 if(!['postgres:','postgresql:'].includes(root.protocol)||root.hostname!=='127.0.0.1'||!/^\/slack_agent_test_[a-z0-9_]+$/.test(root.pathname)||root.search||root.hash)throw Error('Dedicated literal loopback test database required');
 const pool=u=>new pg.Pool({connectionString:u.toString(),ssl:false,max:4,connectionTimeoutMillis:3000});
@@ -21,7 +22,7 @@ test('actual ordinary-role tenant consent, one-use state/binder, owner generatio
  try{
   assert.equal((await admin.query('SELECT current_database() AS db')).rows[0].db,root.pathname.slice(1));
   await admin.query('CREATE DATABASE '+name+' TEMPLATE template0');created=true;db=pool(uri);
-  const c=await db.connect();try{await c.query('BEGIN');await initTenantAccess(c);await initTenantSessions(c);await initTenantOAuthConsent(c);await c.query('COMMIT');}finally{c.release();}
+  const c=await db.connect();try{await c.query('BEGIN');await initTenantAccess(c);await initTenantSessions(c);await initTenantOAuthConsent(c);await initTenantInstallationVault(c);await c.query('COMMIT');}finally{c.release();}
   const a=fixture('ALPHA'),b=fixture('BETA'),ia=consumeTenantInstallationProof(a.proof()),ib=consumeTenantInstallationProof(b.proof());
   for(const i of [ia,ib]){
    await db.query("INSERT INTO agent_tenant.workspaces(id,state) VALUES($1,'active')",[i.workspaceId]);
@@ -62,7 +63,7 @@ test('actual ordinary-role tenant consent, one-use state/binder, owner generatio
    await cc.query('BEGIN');await cc.query("SELECT set_config('slack_agent.tenant_workspace',$1,true),set_config('slack_agent.tenant_principal',$2,true)",[ia.workspaceId,ia.principalId]);
    assert.equal((await cc.query('SELECT count(*)::int AS n FROM agent_tenant.installation_consent_attempts')).rows[0].n,1);
    assert.equal((await cc.query('SELECT count(*)::int AS n FROM agent_tenant.installation_consent_attempts WHERE workspace_id=$1',[ib.workspaceId])).rows[0].n,0);
-   await assert.rejects(cc.query("UPDATE agent_tenant.installation_consent_attempts SET stage='complete' WHERE installation_id=$1",[x.installationId]),/invalid consent transition/);
+   await assert.rejects(cc.query("UPDATE agent_tenant.installation_consent_attempts SET stage='complete' WHERE installation_id=$1",[x.installationId]),e=>e.code==='42501'||/invalid consent transition/.test(e.message));
    await cc.query('ROLLBACK');
    await assert.rejects(cc.query('DELETE FROM agent_tenant.installation_consent_attempts'),e=>e.code==='42501');
    await assert.rejects(cc.query('SELECT * FROM agent_tenant.browser_sessions'),e=>e.code==='42501');

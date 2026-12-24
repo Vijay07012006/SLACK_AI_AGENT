@@ -48,23 +48,45 @@ data is available to this role.
   a public request payload or remote identity proof in themselves. It returns
   a boolean, not a credential.
 
-## Next gate: encrypted credential vault
+## Encrypted credential vault
 
-A fresh claimed capability, new validated grant and fresh owner authorization
-must be consumed atomically by a separate scoped vault writer. Bind an
-authenticated AES-256-GCM envelope to workspace, installation, exact app/team,
-scope, owner and workspace generations and key ID. Use a dedicated
-cryptographically generated key independent of legacy OAuth, bot or dashboard
-secrets; never print plaintext or persist authorization codes. Separate status
-and ciphertext access, put local revocation and immutable audit facts behind
-independent scope guards, reject key mismatch/tampering/replay, and preserve
-old quarantine. No fallback to an old token. A local revoke is not remote app
-uninstallation; real routing requires explicit owner consent, verified
-per-installation credentials and separately approved activation.
+The dormant vault accepts a fresh single-use claimed capability, fresh
+independent owner proof and validated new grant facts from the trusted
+adapter. It encrypts before SQL with AES-256-GCM, a random 96-bit nonce, and
+domain-separated canonical AAD binding workspace, installation, exact
+app/team, scope, owner and workspace generations, key ID and bot identity.
+The key is an independently supplied 32-byte secret; production key
+provisioning, adapter and routing are not implemented here.
 
-No production route or credential is introduced by this consent-only release.
+- The ordinary writer uses read-only workspace and membership access,
+  SELECT and UPDATE(stage) on consent attempts (no insert), metadata-only
+  SELECT and explicit INSERT columns on the credential vault, and SELECT
+  plus explicit INSERT columns on local revocations. It cannot retrieve
+  ciphertext, change metadata or supply database audit timestamps.
+- The distinct verifier has SELECT only on these five tables; its service
+  verifies GCM authentication and returns status only. It never returns
+  decrypted credentials. Both roles reject unexpected privileges and
+  require forced tenant RLS and active owner generations. Neither role is
+  granted in production by this foundation.
+- A unique team/app and workspace/app prevent automatic replacement even
+  after local revocation; composite foreign keys bind both append-only
+  records. A scope-checked consent transition and deferred insert constraint
+  require vault and completed claimed attempt in one commit. Failure leaves
+  the original claim uncertain and blocks retry. Explicit local revocation
+  hides the credential from the ordinary roles; generation changes also
+  deny verification. No fallback or automatic reactivation is introduced.
+- The trusted adapter remains a security boundary: SQL can enforce scope
+  and atomicity but cannot authenticate a remote grant or a GCM envelope.
+  A compromised administrator can modify database bytes, but tampering
+  fails GCM authentication. Local revocation is not remote uninstallation.
+  Real provider routing or rotation requires separate reviewed activation,
+  verified fresh owner consent, and separately managed key material.
+
+No production route or credential is introduced by these foundations.
 The actual isolated two-tenant PostgreSQL tests verify exact confirmation,
 hashed state/binder, concurrent claim, cross-tenant and different app denial,
 revoke/reactivate generation fencing, direct transition denial, role privilege
-drift and synthetic provider response validation. No external network or
-provider exchange is used in these tests.
+drift and synthetic provider response validation. Vault tests exercise genuinely
+separate PostgreSQL logins, partial commit rejection, key/AAD/ciphertext
+tampering, cross-tenant proof and read denial, generation changes, replay,
+local revocation and drift. No external network or provider exchange is used.
