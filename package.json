@@ -13,7 +13,8 @@
     "demo": "node index.js --demo",
     "test:postgres": "node --test test/postgres.integration.js",
     "build:demo": "node scripts/build-portfolio-demo.js",
-    "evaluate": "node scripts/evaluate-agent.js"
+    "evaluate": "node scripts/evaluate-agent.js",
+    "evaluate:tenant": "node scripts/evaluate-tenant.js"
   },
   "dependencies": {
     "@langchain/core": "^1.2.1",

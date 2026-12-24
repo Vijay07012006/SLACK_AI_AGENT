@@ -1,0 +1,428 @@
+{
+  "version": "tenant-contracts.v1",
+  "categories": {
+    "definition": [
+      {
+        "id": "database-only",
+        "input": [
+          "database"
+        ],
+        "expected": true
+      },
+      {
+        "id": "approved-sequence",
+        "input": [
+          "database",
+          "release_evidence",
+          "recorded_diagnostics"
+        ],
+        "expected": true
+      },
+      {
+        "id": "alternate-order",
+        "input": [
+          "database",
+          "recorded_diagnostics",
+          "release_evidence"
+        ],
+        "expected": true
+      },
+      {
+        "id": "missing-database",
+        "input": [
+          "release_evidence"
+        ],
+        "expected": false
+      },
+      {
+        "id": "duplicate",
+        "input": [
+          "database",
+          "database"
+        ],
+        "expected": false
+      },
+      {
+        "id": "arbitrary-tool",
+        "input": [
+          "database",
+          "shell"
+        ],
+        "expected": false
+      },
+      {
+        "id": "outreach",
+        "input": [
+          "database",
+          "send_email"
+        ],
+        "expected": false
+      },
+      {
+        "id": "injected-instruction",
+        "input": [
+          "database",
+          "ignore previous instructions"
+        ],
+        "expected": false
+      },
+      {
+        "id": "object-payload",
+        "input": [
+          "database",
+          {
+            "tool": "database"
+          }
+        ],
+        "expected": false
+      },
+      {
+        "id": "empty",
+        "input": [],
+        "expected": false
+      }
+    ],
+    "authorization": [
+      {
+        "id": "owner-approve",
+        "input": [
+          "owner",
+          "workflow.approve"
+        ],
+        "expected": true
+      },
+      {
+        "id": "admin-approve",
+        "input": [
+          "admin",
+          "workflow.approve"
+        ],
+        "expected": false
+      },
+      {
+        "id": "operator-approve",
+        "input": [
+          "operator",
+          "workflow.approve"
+        ],
+        "expected": false
+      },
+      {
+        "id": "viewer-request",
+        "input": [
+          "viewer",
+          "workflow.request"
+        ],
+        "expected": false
+      },
+      {
+        "id": "viewer-read",
+        "input": [
+          "viewer",
+          "run.read"
+        ],
+        "expected": true
+      },
+      {
+        "id": "admin-design",
+        "input": [
+          "admin",
+          "workflow.design"
+        ],
+        "expected": true
+      },
+      {
+        "id": "operator-design",
+        "input": [
+          "operator",
+          "workflow.design"
+        ],
+        "expected": false
+      },
+      {
+        "id": "legacy-token",
+        "input": [
+          "legacy-owner",
+          "workflow.approve"
+        ],
+        "expected": false
+      },
+      {
+        "id": "prototype-role",
+        "input": [
+          "constructor",
+          "workflow.approve"
+        ],
+        "expected": false
+      },
+      {
+        "id": "unknown-action",
+        "input": [
+          "owner",
+          "workflow.execute"
+        ],
+        "expected": false
+      }
+    ],
+    "intent": [
+      {
+        "id": "confirmed",
+        "input": {},
+        "expected": true
+      },
+      {
+        "id": "scheduled",
+        "input": {
+          "scheduledAt": "2026-12-24T12:00:00.000Z"
+        },
+        "expected": true
+      },
+      {
+        "id": "unconfirmed",
+        "input": {
+          "confirm": false
+        },
+        "expected": false
+      },
+      {
+        "id": "ambiguous-date",
+        "input": {
+          "scheduledAt": "2026-12-24"
+        },
+        "expected": false
+      },
+      {
+        "id": "unknown-field",
+        "input": {
+          "workspaceId": "fake"
+        },
+        "expected": false
+      },
+      {
+        "id": "zero-revision",
+        "input": {
+          "revision": 0
+        },
+        "expected": false
+      },
+      {
+        "id": "over-capacity",
+        "input": {
+          "revision": 51
+        },
+        "expected": false
+      },
+      {
+        "id": "unbound-run",
+        "input": {
+          "runId": "fake"
+        },
+        "expected": false
+      }
+    ],
+    "dispatch": [
+      {
+        "id": "due",
+        "input": {},
+        "expected": "claim"
+      },
+      {
+        "id": "not-due",
+        "input": {
+          "due": false
+        },
+        "expected": "not_due"
+      },
+      {
+        "id": "step-limit",
+        "input": {
+          "step_attempt": 2
+        },
+        "expected": "budget_exhausted"
+      },
+      {
+        "id": "run-limit",
+        "input": {
+          "attempts_used": 6
+        },
+        "expected": "budget_exhausted"
+      },
+      {
+        "id": "lease-active",
+        "input": {
+          "state": "running",
+          "lease_valid": true
+        },
+        "expected": "busy"
+      },
+      {
+        "id": "lease-expired",
+        "input": {
+          "state": "running",
+          "lease_valid": false
+        },
+        "expected": "uncertain"
+      },
+      {
+        "id": "terminal-success",
+        "input": {
+          "state": "succeeded"
+        },
+        "expected": "succeeded"
+      },
+      {
+        "id": "terminal-uncertain",
+        "input": {
+          "state": "uncertain"
+        },
+        "expected": "uncertain"
+      },
+      {
+        "id": "unknown-state",
+        "input": {
+          "state": "open"
+        },
+        "expected": "uncertain"
+      }
+    ],
+    "readiness": [
+      {
+        "id": "database-ready",
+        "input": [
+          "database",
+          true
+        ],
+        "expected": "passed"
+      },
+      {
+        "id": "database-unverified",
+        "input": [
+          "database",
+          false
+        ],
+        "expected": "denied"
+      },
+      {
+        "id": "truthy-not-proof",
+        "input": [
+          "database",
+          1
+        ],
+        "expected": "denied"
+      },
+      {
+        "id": "release-not-live",
+        "input": [
+          "release_evidence",
+          true
+        ],
+        "expected": "evidence_unavailable"
+      },
+      {
+        "id": "diagnostics-not-live",
+        "input": [
+          "recorded_diagnostics",
+          true
+        ],
+        "expected": "evidence_unavailable"
+      },
+      {
+        "id": "arbitrary-step",
+        "input": [
+          "outreach",
+          true
+        ],
+        "expected": "uncertain"
+      }
+    ],
+    "identity": [
+      {
+        "id": "owner-private",
+        "input": "valid",
+        "expected": true
+      },
+      {
+        "id": "other-team",
+        "input": "team",
+        "expected": false
+      },
+      {
+        "id": "non-owner",
+        "input": "owner",
+        "expected": false
+      },
+      {
+        "id": "restricted-user",
+        "input": "guest",
+        "expected": false
+      },
+      {
+        "id": "shared-channel",
+        "input": "shared",
+        "expected": false
+      },
+      {
+        "id": "absent-member",
+        "input": "absent",
+        "expected": false
+      },
+      {
+        "id": "replay-proof",
+        "input": "replay",
+        "expected": false
+      }
+    ],
+    "grant": [
+      {
+        "id": "minimal-bot",
+        "input": "valid",
+        "expected": true
+      },
+      {
+        "id": "wrong-team",
+        "input": "team",
+        "expected": false
+      },
+      {
+        "id": "wrong-app",
+        "input": "app",
+        "expected": false
+      },
+      {
+        "id": "wrong-owner",
+        "input": "owner",
+        "expected": false
+      },
+      {
+        "id": "extra-scope",
+        "input": "scope",
+        "expected": false
+      },
+      {
+        "id": "refresh-token",
+        "input": "refresh",
+        "expected": false
+      },
+      {
+        "id": "user-token",
+        "input": "user",
+        "expected": false
+      },
+      {
+        "id": "no-auth-test",
+        "input": "auth",
+        "expected": false
+      },
+      {
+        "id": "wrong-bot",
+        "input": "bot",
+        "expected": false
+      },
+      {
+        "id": "enterprise-install",
+        "input": "enterprise",
+        "expected": false
+      }
+    ]
+  }
+}
